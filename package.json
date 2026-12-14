@@ -37,7 +37,7 @@
         "typescript": "npm:@typescript/typescript6@6.0.2",
         "vite": "8.4.2",
         "vite-plugin-singlefile": "2.3.4",
-        "wrangler": "4.172.1"
+        "wrangler": "4.173.1"
     },
     "prettier": "@allurx/js-config/prettier"
 }
