@@ -1,13 +1,15 @@
 # Allurx Playground
 
-一些小小的世界。每件作品独立运行，首页只展示作品与入口。
+拖动星空中的袖珍星球，点选港湾或城堡，进入两件独立的互动作品。首页只加载自己的场景，停用 JavaScript 或无法使用 WebGL 2 时仍可通过作品名进入。
 
 在线体验：[play.allurx.io](https://play.allurx.io)。
 
-- **小小海湾**：可以拨水、拖船、唤鲸、切换天气的极地小岛，支持环境声音和照片导出。需要支持 WebGPU 的浏览器与硬件加速。
-- **云上城堡**：漂浮在云海中的蓝顶城堡、村落与瀑布，可以环视、缩放和暂停。需要支持 WebGL 2 的浏览器与硬件加速。
+- **小小海湾** 用 WebGPU 绘制星环下的海面。沿水面滑动可以拨水，拖船可以改变航向。拖动天空或陆地、按住鼠标右键拖动，或用双指平移来环视。底部四枚图标依次切换晴日、飘雪、极光和落日。
+- **云上城堡** 用 Three.js 和 WebGL 2 绘制云海中的浮岛。拖动环视，点选钟楼、风车或两处瀑布可以近看，复位后恢复默认视角。
 
-作品页的“版本与下载”通往 [GitHub Releases](https://github.com/allurx/playground/releases)。正式下载附件采用带版本号的单个 HTML，并附 SHA-256 校验清单。
+两件作品都需要开启硬件加速并支持相应的图形接口。滚轮或双指捏合可以缩放。底部保留暂停和复位视角的按钮。首页和作品都遵循系统的减少动态效果偏好。
+
+画布获得焦点后，方向键转动视角。首页用 Home 键复位。两件作品用空格或 P 键暂停或继续，R 键复位，加减键缩放。海湾还可以用 W 键拨水，城堡用数字键 1、2、3 分别靠近钟楼、风车和瀑布。
 
 ## 本地运行
 
@@ -18,19 +20,21 @@ npm ci
 npm run dev
 ```
 
-开发预览会构建全部作品的 Web 版，并打开集合首页。它基于生成产物；修改源码后运行 `npm run build:web`，再刷新页面。进入某件作品的目录运行 `npm run dev`，会打开对应作品。
+开发服务从源码打开[作品集](http://127.0.0.1:5173/)，修改样式时自动热更新，修改页面或场景代码后自动重新加载。也可以直接访问[小小海湾](http://127.0.0.1:5173/tiny-bay/)或[云上城堡](http://127.0.0.1:5173/sky-island/)。在作品目录执行 `npm run dev` 会启动同一服务并打开该作品。
 
-`npm run verify` 执行全仓格式、类型感知 ESLint、各工作区类型检查，以及 Web 和单文件构建。`npm run preview` 使用 Wrangler 读取正式静态资源与响应头配置。根命令和工具版本以 [package.json](package.json) 为准。
+`npm run verify` 依次执行格式检查、类型感知 ESLint、类型检查、工作区测试、Web 和单文件构建。`npm test` 可单独运行测试，目前覆盖海湾潮位联动、拨水与波纹传播、漂流回归和模拟状态重置。需要核对交付效果时，先运行 `npm run build`，再用 `npm run preview` 通过 Wrangler 检查正式产物和响应头。根命令和工具版本以 [package.json](package.json) 为准。
 
 WebGPU 需要安全上下文。电脑上的 localhost 与其他设备上的局域网 HTTP 不是相同运行环境；移动设备应通过 HTTPS 验证。
 
 ## 工程结构
 
-- `index.html`、`src/styles.css`：静态作品画廊，导航不依赖 JavaScript。
+- [首页](index.html) 和 [404 页面](404.html) 共用 [样式](src/styles.css)。[袖珍星球](src/planet.ts) 独立渲染海洋、港湾、山城和飞船。[地标连线](src/labels.ts) 跟随三维投影，[转场](src/journey.ts) 负责推近和返回。
 - `projects/<name>/`：独立 npm workspace，包含入口页面、`src/` 源码、Vite 配置，以及分别检查浏览器和 Node 环境的 TypeScript 配置。
-- `shared/`：共用图标与基础控件样式；场景、专属素材与交互留在各作品中。
+- [海湾源码](projects/tiny-bay/src/) 中的 `simulation.ts` 管理物理状态，`models.ts` 构建场景网格，`renderer.ts`、`shaders.ts` 和 `landscape.ts` 负责 WebGPU 绘制，`engine.ts` 协调输入、逐帧更新与场景接口。
+- [城堡源码](projects/sky-island/src/) 中的 `world.ts` 组装浮岛，`landmarks.ts` 构建地标，`surfaces.ts`、`water.ts` 和 `atmosphere.ts` 分别负责材质、水景与云海。
+- [共享模块](shared/) 包含图标、基础控件、动画帧调度和 WebGL 场景的光照后处理。场景暂停后仅在画面变化时重绘，页面隐藏时停止调度。
 - `build/project-config.ts`：组合共享 Vite 基线、双构建和许可交付规则。
-- `public/`：集合封面、[404 页面](public/404.html)、[响应头](public/_headers)与[旧下载地址跳转](public/_redirects)。
+- `public/` 包含从首页场景导出的横竖屏封面、[响应头](public/_headers)和[旧地址跳转](public/_redirects)。
 - `scripts/build.ts`：按交付类型汇集集合页与作品产物。
 - `work/`：任务临时资料，不参与构建或版本控制。
 
@@ -40,10 +44,12 @@ WebGPU 需要安全上下文。电脑上的 localhost 与其他设备上的局�
 
 1. 在 `projects/<name>/` 创建 workspace，沿用已有作品的配置结构。声明自己的专用依赖，提供 `build`、`build:portable`、`type-check` 和 `dev` 命令，并在 Vite 配置中使用 `projectConfig`。
 2. 共用控件引入 `shared/controls.css`；作品自行维护场景配色与特有功能。共享 SVG 在构建时内嵌，两种交付均不依赖额外的图标请求。
-3. 运行根目录 `npm install` 更新工作区锁文件，在 `index.html` 添加作品入口与简短介绍，封面放入 `public/`。下载入口放在作品页，指向仓库 Releases。
+3. 运行根目录 `npm install` 更新工作区锁文件，在 `index.html` 添加作品入口与简短介绍。在星球上安排地标并校对标题位置。场景修改后，从实际画布更新 `public/illustrations/` 中的横竖屏封面。
 4. 运行 `npm run verify`，并分别验证 Web 和单文件的实际运行。根构建、类型检查与发布打包自动遍历作品，无需逐件复制 CI 或修改聚合清单。
 
-运行资源必须可内嵌，优先从源码导入或通过 CSS `url()` 引用；不要依赖单文件旁的散文件或远程运行资源。[单文件插件的限制](https://github.com/richardtallent/vite-plugin-singlefile#caveats)需要在新增作品时一并核对，导航链接仍可指向集合页和 Releases。
+运行资源必须可内嵌，优先从源码导入或通过 CSS `url()` 引用；不要依赖单文件旁的散文件或远程运行资源。[单文件插件的限制](https://github.com/richardtallent/vite-plugin-singlefile#caveats)需要在新增作品时一并核对，返回链接仍可指向集合页。
+
+返回作品集的链接统一写成 `href="%PLAYGROUND_HOME%"`。Vite 在构建时将它替换为 Web 版的 `../` 或单文件版的公开首页地址（根 `package.json` 的 `homepage`），关闭 JavaScript 后仍可返回。
 
 ### 双构建
 
@@ -69,4 +75,4 @@ Web 版使用独立脚本、样式和资源，通过 HTTP 或 HTTPS 访问。单
 
 ## 许可证
 
-项目采用 [Apache License 2.0](LICENSE.txt)，根 `LICENSE.txt` 是唯一维护源。Web 构建交付项目许可证与实际运行依赖的第三方声明；单文件构建将相同内容完整嵌入 HTML。云上城堡包含 Three.js 的 MIT 声明。
+项目采用 [Apache License 2.0](LICENSE.txt)，根 `LICENSE.txt` 是唯一维护源。Web 构建交付项目许可证与实际运行依赖的第三方声明；单文件构建将相同内容完整嵌入 HTML。首页和云上城堡包含 Three.js 的 MIT 声明。

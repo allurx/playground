@@ -3,16 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type ScenePalette = "lagoon" | "raspberry" | "lime" | "sunset";
-export type SealMode = "raft" | "slip" | "fall" | "swim";
+import type { ScenePalette, SealMode } from "./simulation.ts";
+export type { ScenePalette, SealMode } from "./simulation.ts";
 
 /**
- * A scene snapshot uses the tide slider's -100 to 100 range and normalized environment values.
+ * Tide is measured in millimetres relative to calm water, from -100 to 100.
  */
 export interface SceneState {
     palette: ScenePalette;
     paused: boolean;
-    storm: boolean;
     tide: number;
     energy: number;
     seal: SealMode;
@@ -30,25 +29,20 @@ export interface SceneApi {
     getState(): SceneState;
     setPalette(name: string): void;
     setPause(paused: boolean): void;
-    setStorm(enabled: boolean): void;
     setTide(value: number): void;
-    callWhale(): void;
     ripple(): void;
     reset(): void;
     resetView(): void;
-    capture(): Promise<HTMLCanvasElement>;
 }
 
 declare global {
     interface Window {
         scene?: SceneApi;
-        webkitAudioContext?: typeof AudioContext;
     }
 
     interface WindowEventMap {
         "scene:ready": CustomEvent<null>;
         "scene:change": CustomEvent<SceneState>;
         "scene:error": CustomEvent<{ message: string | null }>;
-        "scene:whale": CustomEvent<null>;
     }
 }

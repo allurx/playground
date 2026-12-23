@@ -1,12 +1,13 @@
-<!--
-Copyright 2026 allurx
-SPDX-License-Identifier: Apache-2.0
--->
-
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-    <rect width="64" height="64" rx="16" fill="#f8f7f3"/>
-    <rect x="10" y="10" width="18" height="18" rx="6" fill="#2f615d"/>
-    <circle cx="45" cy="19" r="9" fill="#e89572"/>
-    <path d="m19 35 11 19H8Z" fill="#d0ae54"/>
-    <rect x="36" y="36" width="18" height="18" rx="5" fill="#85aba4" transform="rotate(12 45 45)"/>
+<!-- Copyright 2026 allurx | SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+    <defs>
+        <linearGradient id="sun" x2="0" y2="1">
+            <stop stop-color="#fff7b0"/>
+            <stop offset="1" stop-color="#ff9e60"/>
+        </linearGradient>
+    </defs>
+    <path d="M9 26a15 15 0 1 1 29 0c-14 5-15-9-29 0" fill="url(#sun)"/>
+    <path d="M2 35Q11 21 24 28.5T46 27Q39 41 23 34T2 35" fill="#fff"/>
+    <path d="M10 40Q15 34 23 38T38 38Q33 46 23 43T10 40" fill="#a1efff"/>
+    <path d="m40 2 1.5 4.5L46 8l-4.5 1.5L40 14l-1.5-4.5L34 8l4.5-1.5z" fill="#fff"/>
 </svg>

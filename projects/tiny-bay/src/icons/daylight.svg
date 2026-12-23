@@ -1,0 +1,17 @@
+<!-- Copyright 2026 allurx | SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+    <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#168bcf"/><stop offset=".62" stop-color="#79dcff"/><stop offset="1" stop-color="#fff0be"/>
+        </linearGradient>
+        <radialGradient id="sun">
+            <stop stop-color="#ffffe0"/><stop offset=".76" stop-color="#ffe267"/><stop offset="1" stop-color="#ffae33"/>
+        </radialGradient>
+    </defs>
+    <rect width="48" height="48" fill="url(#sky)"/>
+    <path d="M28 4v3m0 24v3M13 19h3m24 0h3M17 8l2.4 2.4M37 28l2 2m0-22-2.5 2.5" fill="none" stroke="#fff7c8" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="28" cy="19" r="10" fill="url(#sun)"/>
+    <path fill="#fff" d="M0 32Q4 27 10 29C13 20 26 23 26 32Q35 30 37 38H0Z"/>
+    <path fill="#0c98c2" d="M0 37Q12 34 25 38T48 35V48H0"/>
+    <path stroke="#b9ffff" stroke-width="1.8" d="M9 40h9m4 3h11"/>
+</svg>

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { defineConfig, mergeConfig, type Plugin } from "vite";
 import base from "@allurx/js-config/vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import manifest from "../package.json" with { type: "json" };
 
 interface Notice {
     name: string;
@@ -18,6 +19,24 @@ interface ProjectOptions {
     notices?: readonly Notice[];
 }
 
+export const threeNotice = { name: "Three.js (MIT)", path: new URL("../node_modules/three/LICENSE", import.meta.url) };
+
+// Split the pure core before capturing the renderer and addons for Web delivery.
+export const threeWeb = defineConfig({
+    build: {
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [
+                        { name: "three-core", test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js$/ },
+                        { name: "three-runtime", test: /node_modules[\\/]three[\\/]/ },
+                    ],
+                },
+            },
+        },
+    },
+});
+
 /**
  * Share delivery rules while each work owns its entry, renderer and runtime dependencies.
  */
@@ -26,6 +45,9 @@ export function projectConfig({ name, notices = [] }: ProjectOptions) {
         const portable = mode === "portable";
         return mergeConfig(base, {
             base: "./",
+            define: {
+                "import.meta.env.PLAYGROUND_HOME": JSON.stringify(portable ? manifest.homepage : "../"),
+            },
             build: {
                 outDir: portable ? "dist/portable" : "dist/web",
                 emptyOutDir: true,
@@ -41,7 +63,7 @@ export function projectConfig({ name, notices = [] }: ProjectOptions) {
             // Keep single-file requirements explicit without the plugin's warning-threshold override.
             plugins: [
                 portable && viteSingleFile({ useRecommendedBuildConfig: false }),
-                deliveryPlugin(name, portable, notices),
+                deliveryPlugin(notices, portable ? name : undefined),
             ],
         });
     });
@@ -50,7 +72,7 @@ export function projectConfig({ name, notices = [] }: ProjectOptions) {
 /**
  * Carry the repository license and actual runtime notices into both delivery formats.
  */
-function deliveryPlugin(name: string, portable: boolean, notices: readonly Notice[]): Plugin {
+export function deliveryPlugin(notices: readonly Notice[], name?: string): Plugin {
     const license = readFileSync(new URL("../LICENSE.txt", import.meta.url), "utf8");
     const thirdParty = notices.map((notice) => `${notice.name}\n\n${readFileSync(notice.path, "utf8")}`).join("\n\n");
 
@@ -61,7 +83,7 @@ function deliveryPlugin(name: string, portable: boolean, notices: readonly Notic
         transformIndexHtml: {
             order: "pre",
             handler(html) {
-                if (!portable) return html;
+                if (!name) return html;
                 const favicon = readFileSync(new URL("../public/favicon.svg", import.meta.url), "utf8");
                 return html.replaceAll(
                     'href="../favicon.svg"',
@@ -72,7 +94,7 @@ function deliveryPlugin(name: string, portable: boolean, notices: readonly Notic
         generateBundle: {
             order: "post",
             handler(_options, bundle) {
-                if (!portable) {
+                if (!name) {
                     this.emitFile({ type: "asset", fileName: "LICENSE.txt", source: license });
                     if (thirdParty) {
                         this.emitFile({ type: "asset", fileName: "THIRD-PARTY-NOTICES.txt", source: thirdParty });

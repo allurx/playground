@@ -13,24 +13,29 @@
         "node": "26.15.0"
     },
     "scripts": {
-        "dev": "npm run build:web && vite preview",
+        "dev": "vite",
         "format": "prettier . --write",
         "format:check": "prettier . --check",
         "lint": "eslint . --max-warnings 0",
-        "type-check": "tsc -b --noEmit && npm run type-check --workspaces",
+        "type-check": "tsc -b . src --noEmit && npm run type-check --workspaces",
         "check": "npm run format:check && npm run lint && npm run type-check",
         "build": "npm run build:web && npm run build:portable",
         "build:web": "npm run build --workspaces && node scripts/build.ts web",
         "build:portable": "npm run build:portable --workspaces && node scripts/build.ts portable",
         "package:release": "node scripts/package-release.ts",
-        "verify": "npm run check && npm run build",
+        "test": "npm run test --workspaces --if-present",
+        "verify": "npm run check && npm test && npm run build",
         "preview": "wrangler dev --port 4175",
         "deploy": "wrangler deploy"
+    },
+    "dependencies": {
+        "three": "0.187.0"
     },
     "devDependencies": {
         "@allurx/js-config": "2.0.0",
         "@allurx/tsc": "npm:typescript@7.0.2",
         "@types/node": "26.6.12",
+        "@types/three": "0.187.0",
         "eslint": "10.16.0",
         "jiti": "2.7.0",
         "prettier": "3.10.2",

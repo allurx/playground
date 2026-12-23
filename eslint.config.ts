@@ -20,13 +20,16 @@ export default defineConfig(
     },
 
     {
-        files: ["projects/*/src/**/*.ts"],
+        files: ["src/**/*.ts", "projects/*/src/**/*.ts", "shared/**/*.ts"],
         extends: [browser],
     },
     {
-        files: ["projects/tiny-bay/src/engine.ts"],
+        files: ["projects/tiny-bay/src/{math,models,simulation}.ts"],
         // The numeric kernel indexes fixed-size buffers inside bounded loops; keep those assertions explicit.
         rules: { "@typescript-eslint/no-non-null-assertion": "off" },
     },
-    { files: ["*.ts", "scripts/**/*.ts", "build/**/*.ts", "projects/*/vite.config.ts"], extends: [node] }
+    {
+        files: ["*.ts", "scripts/**/*.ts", "build/**/*.ts", "projects/*/vite.config.ts", "projects/*/tests/**/*.ts"],
+        extends: [node],
+    }
 );

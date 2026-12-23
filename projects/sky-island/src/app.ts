@@ -5,38 +5,21 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { element, connectReturnLink } from "../../../shared/controls.ts";
+import { createFrameLoop } from "../../../shared/frame-loop.ts";
+import { createLighting } from "../../../shared/lighting.ts";
 import { createWorld } from "./world.ts";
+import { createAtmosphere } from "./atmosphere.ts";
 import { createLandmarks } from "./landmarks.ts";
 
-function element<T extends HTMLElement>(selector: string, type: new () => T): T {
-    const target = document.querySelector(selector);
-    if (!(target instanceof type)) throw new Error(`Missing scene element: ${selector}`);
-    return target;
-}
+connectReturnLink();
 
 const canvas = element("#scene", HTMLCanvasElement);
 const loading = element("#loading", HTMLDivElement);
 const errorPanel = element("#error", HTMLElement);
 const toolbar = element(".toolbar", HTMLDivElement);
 const pauseButton = element("#pause", HTMLButtonElement);
-const pauseLabel = element("#pauseLabel", HTMLSpanElement);
-const orbitButton = element("#orbit", HTMLButtonElement);
-const cloudsButton = element("#clouds", HTMLButtonElement);
-const zoomInButton = element("#zoom-in", HTMLButtonElement);
-const zoomOutButton = element("#zoom-out", HTMLButtonElement);
 const announcement = element("#announcement", HTMLDivElement);
-const settings = element("#settings", HTMLElement);
-const settingsToggle = element("#settingsToggle", HTMLButtonElement);
-
-if (window.location.protocol === "file:") {
-    for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href="../"]')) {
-        link.href = "https://play.allurx.io/";
-    }
-}
-
-settings.addEventListener("toggle", () => {
-    settingsToggle.setAttribute("aria-expanded", String(settings.matches(":popover-open")));
-});
 
 element("#retry", HTMLButtonElement).addEventListener("click", () => {
     window.location.reload();
@@ -46,29 +29,23 @@ function showError(message: string) {
     loading.hidden = true;
     errorPanel.hidden = false;
     canvas.inert = true;
+    canvas.hidden = true;
     toolbar.hidden = true;
     toolbar.inert = true;
-    settingsToggle.hidden = true;
-    settingsToggle.disabled = true;
-    if (settings.matches(":popover-open")) settings.hidePopover();
-    settings.inert = true;
     element("#error-detail", HTMLParagraphElement).textContent = message;
     element("#retry", HTMLButtonElement).focus();
 }
 
-function start() {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+async function start() {
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.95;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    renderer.toneMappingExposure = 1.12;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x88b8eb);
-    scene.fog = new THREE.Fog(0xadcdf1, 65, 140);
-
     const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 180);
+    const lightPass = createLighting(renderer, camera);
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
@@ -81,54 +58,193 @@ function start() {
     controls.zoomSpeed = 0.8;
     controls.autoRotateSpeed = 0.3;
 
-    scene.add(new THREE.HemisphereLight(0xd9eaff, 0x788652, 1.7));
-    const sunlight = new THREE.DirectionalLight(0xffefca, 2.5);
-    sunlight.position.set(-18, 32, 22);
+    scene.add(new THREE.HemisphereLight(0xdbedff, 0xf8c989, 1.68));
+    const sunlight = new THREE.DirectionalLight(0xffe4b5, 4.98);
+    sunlight.position.set(7, 21, -30);
     sunlight.castShadow = true;
     sunlight.shadow.mapSize.set(2048, 2048);
-    Object.assign(sunlight.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, near: 1, far: 85 });
-    sunlight.shadow.normalBias = 0.045;
+    Object.assign(sunlight.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 85 });
+    sunlight.shadow.camera.updateProjectionMatrix();
+    sunlight.shadow.radius = 2.5;
+    sunlight.shadow.normalBias = 0.022;
     sunlight.shadow.bias = -0.0002;
     scene.add(sunlight);
 
-    const fill = new THREE.DirectionalLight(0xd0e8ff, 0.8);
-    fill.position.set(18, 9, -15);
+    const fill = new THREE.DirectionalLight(0xffecd4, 1.66);
+    fill.position.set(-12, 7, 19);
     scene.add(fill);
 
+    const atmosphere = await createAtmosphere(camera, sunlight);
     const world = createWorld();
     const landmarks = createLandmarks();
-    scene.add(world.group, landmarks.group);
+    scene.add(atmosphere.backdrop, atmosphere.mist, world.group, landmarks.group);
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let paused = reducedMotion.matches;
     let orbit = !reducedMotion.matches;
-    let clouds = true;
     let elapsed = 9;
-    let previousTime: number | undefined;
-    let frame = 0;
-    let disposed = false;
-    let contextLost = false;
-    let dirty = true;
+    let active = false;
+    const requestFrame = createFrameLoop(render);
+    let flight: ((delta: number) => void) | undefined;
+
+    // Interpolate in orbit coordinates so the camera stays outside the island, even from the rear.
+    function goTo(target: THREE.Vector3, offset: THREE.Vector3, name: string) {
+        stopOrbit();
+
+        const origin = controls.target.clone();
+        const start = new THREE.Spherical().setFromVector3(camera.position.clone().sub(origin));
+        const end = new THREE.Spherical().setFromVector3(offset);
+        const turn = end.theta - start.theta;
+        end.theta = start.theta + Math.atan2(Math.sin(turn), Math.cos(turn));
+        const arc = new THREE.Spherical();
+        let progress = 0;
+        controls.enableDamping = false;
+        controls.update(0);
+        controls.enableDamping = true;
+        flight = (delta) => {
+            progress = reducedMotion.matches ? 1 : Math.min(progress + delta / 1.2, 1);
+            const t = THREE.MathUtils.smootherstep(progress, 0, 1);
+            arc.set(
+                THREE.MathUtils.lerp(start.radius, end.radius, t),
+                THREE.MathUtils.lerp(start.phi, end.phi, t),
+                THREE.MathUtils.lerp(start.theta, end.theta, t)
+            );
+            controls.target.lerpVectors(origin, target, t);
+            // Keep the orbit outside the island even when a gesture cancels a flight halfway.
+            controls.minDistance = 12 + controls.target.length();
+            camera.position.setFromSpherical(arc).add(controls.target);
+            if (progress === 1) {
+                flight = undefined;
+                announcement.textContent = name;
+            }
+        };
+        requestFrame();
+    }
+
+    controls.addEventListener("start", () => {
+        flight = undefined;
+    });
+    const clock = () => {
+        goTo(new THREE.Vector3(0, 3.68, -2.3), new THREE.Vector3(-4.95, 3.6, 18.3), "钟楼");
+    };
+    const mill = () => {
+        goTo(new THREE.Vector3(5.8, 2.86, -1.9), new THREE.Vector3(9.6, 4.4, 16.6), "风车");
+    };
+    const falls = () => {
+        goTo(new THREE.Vector3(0, -1.8, 6.1), new THREE.Vector3(-8.3, 4.8, 17.6), "瀑布");
+    };
+    const spring = () => {
+        goTo(new THREE.Vector3(-8.3, -1.64, 3.2), new THREE.Vector3(-13.3, 5.2, 16.4), "瀑布");
+    };
+
+    // The castle and village geometry is batched by material, and the shaders
+    // displace the falling water. Project their visible features independently.
+    const features = [
+        { action: clock, point: new THREE.Vector3(0, 3.065, -1.65), radius: 1.04 },
+        { action: clock, point: new THREE.Vector3(0, 4.48, -3.31), radius: 1.24 },
+        { action: mill, point: new THREE.Vector3(7, 2.59, -0.98), radius: 1.44 },
+        { action: mill, point: new THREE.Vector3(7, 1.14, -1.41), radius: 0.68 },
+        { action: falls, point: new THREE.Vector3(0, -0.46, 8.83), radius: 1.14 },
+        { action: falls, point: new THREE.Vector3(0, -2.1, 9.15), radius: 1.18 },
+        { action: falls, point: new THREE.Vector3(0, -4.08, 9.44), radius: 1.35 },
+        { action: spring, point: new THREE.Vector3(-9.83, -0.38, 4.25), radius: 0.85 },
+        { action: spring, point: new THREE.Vector3(-10.05, -2, 4.52), radius: 1.03 },
+        { action: spring, point: new THREE.Vector3(-10.22, -3.61, 4.76), radius: 1.12 },
+    ];
+    const occluders: THREE.Object3D[] = [];
+    for (const group of [world.group, landmarks.group]) {
+        group.traverse((object) => {
+            if (
+                object instanceof THREE.Mesh &&
+                object.material instanceof THREE.MeshStandardMaterial &&
+                !object.material.transparent
+            )
+                occluders.push(object);
+        });
+    }
+
+    function inspect(event: PointerEvent) {
+        const bounds = canvas.getBoundingClientRect();
+        const pointer = new THREE.Vector2(event.clientX - bounds.left, event.clientY - bounds.top);
+        const hits = [];
+        for (const feature of features) {
+            const { point, radius } = feature;
+            const local = point.clone().applyMatrix4(camera.matrixWorldInverse);
+            if (local.z >= 0) continue;
+            const projected = point.clone().project(camera);
+            const x = (projected.x + 1) * bounds.width * 0.5;
+            const y = (1 - projected.y) * bounds.height * 0.5;
+            const distance = pointer.distanceTo(new THREE.Vector2(x, y));
+            const projectedRadius = (radius * bounds.height * camera.projectionMatrix.elements[5]) / (-2 * local.z);
+            if (distance <= Math.max(22, projectedRadius)) hits.push({ feature, distance });
+        }
+
+        // Raycast only on taps within a projected target. Nearer rock, trees
+        // and buildings must hide a target when viewed from the other side.
+        const raycaster = new THREE.Raycaster();
+        for (const { feature } of hits.sort((a, b) => a.distance - b.distance)) {
+            const direction = feature.point.clone().sub(camera.position);
+            raycaster.far = direction.length() - 0.16;
+            raycaster.set(camera.position, direction.normalize());
+            if (raycaster.intersectObjects(occluders, false).length === 0) {
+                feature.action();
+                return;
+            }
+        }
+    }
+
+    function stopOrbit() {
+        orbit = false;
+        controls.autoRotate = false;
+    }
+    let press: PointerEvent | undefined;
+    canvas.addEventListener("pointerdown", (event) => {
+        press = event.isPrimary && event.button === 0 ? event : undefined;
+        if (!event.isPrimary) stopOrbit();
+    });
+    function cancelPress() {
+        press = undefined;
+    }
+    canvas.addEventListener("pointermove", (event) => {
+        if (
+            press?.pointerId === event.pointerId &&
+            Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= 6
+        ) {
+            cancelPress();
+            stopOrbit();
+        }
+    });
+    canvas.addEventListener("pointerup", (event) => {
+        if (press?.pointerId !== event.pointerId) return;
+        const tap = Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 6;
+        cancelPress();
+        if (tap && active) inspect(event);
+    });
+    canvas.addEventListener("pointercancel", cancelPress);
+    canvas.addEventListener("lostpointercapture", cancelPress);
+    window.addEventListener("blur", cancelPress);
+
+    // Damping emits changes until the camera settles, even while the world is paused.
     controls.addEventListener("change", () => {
-        dirty = true;
+        if (active && paused) requestFrame();
     });
 
     function syncControls() {
         controls.autoRotate = orbit && !paused;
-        pauseButton.setAttribute("aria-label", paused ? "继续" : "暂停");
-        pauseLabel.textContent = paused ? "继续" : "暂停";
         pauseButton.title = paused ? "继续" : "暂停";
         pauseButton.setAttribute("aria-pressed", String(paused));
-        orbitButton.setAttribute("aria-pressed", String(orbit));
-        cloudsButton.setAttribute("aria-pressed", String(clouds));
     }
 
     function resetView() {
+        orbit = !reducedMotion.matches;
+        syncControls();
+        flight = undefined;
+        controls.minDistance = 20;
         // Consume drag inertia before resetting so the new view stays in place.
         controls.enableDamping = false;
         controls.update(0);
-        controls.target.set(0, -0.4, 0);
-        camera.position.set(9, 19, 42);
+        controls.target.set(0, 0.47, 0);
+        camera.position.set(8.4, 10.65, 36.1);
         camera.zoom = 1;
         controls.update(0);
         controls.enableDamping = true;
@@ -138,77 +254,82 @@ function start() {
         const { width, height } = canvas.getBoundingClientRect();
         camera.aspect = width / height;
         // Keep the full island readable in portrait without stretching the scene.
-        camera.fov = THREE.MathUtils.clamp(36 + (1.2 - camera.aspect) * 30, 36, 60);
+        const portraitFov = THREE.MathUtils.radToDeg(2 * Math.atan(0.345 / camera.aspect));
+        camera.fov = THREE.MathUtils.clamp(Math.max(36 + (1.2 - camera.aspect) * 30, portraitFov), 36, 82);
         camera.updateProjectionMatrix();
-        renderer.setSize(width, height, false);
-        dirty = true;
+        const density = Math.min(devicePixelRatio, 2, Math.sqrt(3700000 / (width * height)));
+        renderer.setDrawingBufferSize(width, height, density);
+
+        if (active) requestFrame();
     }
 
     function setPaused(value: boolean) {
         paused = value;
         syncControls();
+        if (!paused) requestFrame();
         announcement.textContent = paused ? "已暂停" : "已继续";
     }
 
     function zoom(factor: number) {
+        flight = undefined;
         const offset = camera.position.clone().sub(controls.target);
         offset.setLength(THREE.MathUtils.clamp(offset.length() * factor, controls.minDistance, controls.maxDistance));
         camera.position.copy(controls.target).add(offset);
         controls.update(0);
     }
 
-    function render(time: number) {
-        if (disposed || contextLost || document.hidden) return;
+    function draw() {
+        atmosphere.clock.value = elapsed;
+        if (lightPass) lightPass.render(scene);
+        else renderer.render(scene, camera);
+    }
 
-        const delta = previousTime === undefined ? 0 : Math.min((time - previousTime) / 1000, 0.05);
-        previousTime = time;
-        if (!paused) elapsed += delta;
-
-        controls.update(delta);
-        if (!paused || dirty) {
+    function render(delta: number) {
+        if (!active) return;
+        const traveling = flight !== undefined;
+        flight?.(delta);
+        controls.update(traveling ? 0 : delta);
+        if (!paused) {
+            elapsed += delta;
             world.update(elapsed);
             landmarks.update(elapsed);
-            renderer.render(scene, camera);
-            dirty = false;
         }
-
-        const distance = camera.position.distanceTo(controls.target);
-        zoomInButton.disabled = distance <= controls.minDistance + 0.1;
-        zoomOutButton.disabled = distance >= controls.maxDistance - 0.1;
-        frame = requestAnimationFrame(render);
+        draw();
+        if (flight || !paused) requestFrame();
     }
 
     pauseButton.addEventListener("click", () => {
         setPaused(!paused);
     });
-    orbitButton.addEventListener("click", () => {
-        orbit = !orbit;
-        syncControls();
-    });
-    cloudsButton.addEventListener("click", () => {
-        clouds = !clouds;
-        world.setClouds(clouds);
-        syncControls();
-        dirty = true;
-    });
-    zoomInButton.addEventListener("click", () => {
-        zoom(0.86);
-    });
-    zoomOutButton.addEventListener("click", () => {
-        zoom(1.16);
-    });
-    element("#reset", HTMLButtonElement).addEventListener("click", () => {
+    function restoreView() {
         resetView();
         announcement.textContent = "视角已复位。";
-    });
+    }
+    element("#reset", HTMLButtonElement).addEventListener("click", restoreView);
 
     canvas.addEventListener("keydown", (event) => {
-        if (disposed || contextLost || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+        if (!active || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
 
-        if (event.code === "Space") {
+        const key = event.key.toLowerCase();
+        if (key === "1" || key === "2" || key === "3") {
+            event.preventDefault();
+            if (!event.repeat) {
+                if (key === "1") clock();
+                else if (key === "2") mill();
+                else falls();
+            }
+        } else if (event.code === "Space" || key === "p") {
             event.preventDefault();
             if (!event.repeat) setPaused(!paused);
+        } else if (key === "r") {
+            event.preventDefault();
+            if (!event.repeat) restoreView();
+        } else if (key === "+" || key === "=" || key === "-") {
+            event.preventDefault();
+            zoom(key === "-" ? 1.16 : 0.86);
         } else if (event.key.startsWith("Arrow")) {
+            stopOrbit();
+            flight = undefined;
             event.preventDefault();
             const offset = camera.position.clone().sub(controls.target);
             const spherical = new THREE.Spherical().setFromVector3(offset);
@@ -223,7 +344,6 @@ function start() {
     });
 
     const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
     reducedMotion.addEventListener("change", (event) => {
         if (event.matches) {
             orbit = false;
@@ -231,29 +351,23 @@ function start() {
         }
     });
 
-    // Do not accumulate time or GPU work while the document is in the background.
-    document.addEventListener("visibilitychange", () => {
-        cancelAnimationFrame(frame);
-        previousTime = undefined;
-        if (!document.hidden && !disposed && !contextLost) frame = requestAnimationFrame(render);
-    });
     canvas.addEventListener("webglcontextlost", (event) => {
         event.preventDefault();
-        contextLost = true;
+        active = false;
+        observer.disconnect();
         controls.enabled = false;
-        cancelAnimationFrame(frame);
         showError("图形渲染已中断。请重新加载场景；若再次发生，可关闭其他占用显卡的页面后重试。");
     });
 
     window.addEventListener("pagehide", (event) => {
-        cancelAnimationFrame(frame);
         if (event.persisted) return;
 
-        disposed = true;
+        active = false;
         observer.disconnect();
         controls.dispose();
         const geometries = new Set<THREE.BufferGeometry>();
         const materials = new Set<THREE.Material>();
+        const textures = new Set<THREE.Texture>();
         scene.traverse((object) => {
             if (!(object instanceof THREE.Mesh)) return;
             if (object instanceof THREE.InstancedMesh) object.dispose();
@@ -261,37 +375,35 @@ function start() {
             geometries.add(mesh.geometry);
             for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
                 materials.add(material);
+                if (material instanceof THREE.MeshStandardMaterial) {
+                    if (material.map) textures.add(material.map);
+                    if (material.aoMap) textures.add(material.aoMap);
+                }
             }
         });
         for (const geometry of geometries) geometry.dispose();
         for (const material of materials) material.dispose();
+        for (const texture of textures) texture.dispose();
+        atmosphere.dispose();
         sunlight.shadow.dispose();
+        lightPass?.dispose();
         renderer.dispose();
-    });
-    window.addEventListener("pageshow", (event) => {
-        if (event.persisted && !disposed && !contextLost) {
-            previousTime = undefined;
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(render);
-        }
     });
 
     resize();
     resetView();
-    syncControls();
     world.update(elapsed);
     landmarks.update(elapsed);
-    renderer.render(scene, camera);
+    draw();
+    observer.observe(canvas);
+    active = true;
     loading.hidden = true;
     canvas.inert = false;
     toolbar.inert = false;
-    settingsToggle.disabled = false;
-    frame = requestAnimationFrame(render);
+    if (!paused) requestFrame();
 }
 
-try {
-    start();
-} catch (error) {
+void start().catch((error: unknown) => {
     console.error("Sky island initialization failed", error);
     showError("场景初始化失败。请使用支持 WebGL 2 的浏览器，并确认已开启硬件加速。");
-}
+});

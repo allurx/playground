@@ -3,28 +3,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+@import "./arrival.css";
+
 :root {
+    --ink: #482e22;
+    --muted: #71533d;
+    --accent: #974312;
+    --active: #d681301f;
+    --glass: #fff9edf2;
+    --surface: #ffffffc9;
+    --shadow: 0 8px 36px #56392221, 0 2px 6px #56392209;
     --control-edge: 24px;
     --control-bottom: 24px;
 }
 
 button,
-input,
-textarea {
-    font: inherit;
-    color: inherit;
-}
-
-button,
-a,
-input,
-textarea,
-summary {
+a {
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
 }
 
 button {
+    font: inherit;
+    color: inherit;
     cursor: pointer;
     transition:
         color 160ms,
@@ -38,16 +39,13 @@ button:disabled {
 }
 
 button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-textarea:focus-visible,
-summary:focus-visible {
-    outline: 2px solid var(--accent, currentColor);
+a:focus-visible {
+    outline: 2px solid var(--accent);
     outline-offset: 3px;
 }
 
 canvas:focus-visible {
-    outline: 2px solid var(--accent, currentColor);
+    outline: 2px solid var(--accent);
     outline-offset: -6px;
 }
 
@@ -66,8 +64,8 @@ canvas:focus-visible {
 .icon {
     display: block;
     flex-shrink: 0;
-    width: 19px;
-    height: 19px;
+    width: 21px;
+    height: 21px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.5;
@@ -85,9 +83,6 @@ canvas:focus-visible {
 [data-icon="back"] {
     --icon-image: url("./icons/back.svg?inline");
 }
-[data-icon="settings"] {
-    --icon-image: url("./icons/settings.svg?inline");
-}
 [data-icon="pause"] {
     --icon-image: url("./icons/pause.svg?inline");
 }
@@ -96,18 +91,6 @@ canvas:focus-visible {
 }
 [data-icon="reset"] {
     --icon-image: url("./icons/reset.svg?inline");
-}
-[data-icon="close"] {
-    --icon-image: url("./icons/close.svg?inline");
-}
-[data-icon="download"] {
-    --icon-image: url("./icons/download.svg?inline");
-}
-[data-icon="sound"] {
-    --icon-image: url("./icons/sound.svg?inline");
-}
-[data-icon="camera"] {
-    --icon-image: url("./icons/camera.svg?inline");
 }
 
 .icon-button {
@@ -122,18 +105,31 @@ canvas:focus-visible {
     border: 1px solid transparent;
     border-radius: 50%;
     background: transparent;
-    color: var(--ink, currentColor);
+    color: var(--ink);
     text-decoration: none;
 }
 
-.icon-button:hover {
-    background: var(--surface, #ffffff80);
+@media (prefers-reduced-motion: no-preference) {
+    .icon-button .icon {
+        transition:
+            scale 180ms,
+            rotate 220ms;
+    }
+    .icon-button:hover .icon {
+        scale: 1.09;
+    }
+    .icon-button:active .icon {
+        scale: 0.9;
+    }
 }
 
-.icon-button[aria-pressed="true"],
-.icon-button[aria-expanded="true"] {
-    background: var(--active, #477e8712);
-    color: var(--accent, currentColor);
+.icon-button:hover {
+    background: var(--surface);
+}
+
+.icon-button[aria-pressed="true"] {
+    background: var(--active);
+    color: var(--accent);
 }
 
 .playback-button [data-icon="play"],
@@ -145,33 +141,19 @@ canvas:focus-visible {
     display: block;
 }
 
-.settings-button [data-icon="close"],
-.settings-button[aria-expanded="true"] [data-icon="settings"] {
-    display: none;
-}
-
-.settings-button[aria-expanded="true"] [data-icon="close"] {
-    display: block;
-}
-
 .control-toolbar {
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     padding: 5px;
-    border: 1px solid var(--line, #45677324);
+    border: 1px solid var(--surface);
     border-radius: 30px;
-    background: var(--glass, #f8fcf7d9);
-    box-shadow: var(--shadow, 0 8px 32px #203e4c0c);
-    backdrop-filter: blur(18px);
+    background: color-mix(in srgb, var(--glass) 82%, transparent);
+    box-shadow:
+        inset 0 1px 0 #ffffff42,
+        var(--shadow);
+    backdrop-filter: blur(18px) saturate(1.24);
     -webkit-backdrop-filter: blur(18px);
-}
-
-.control-corner {
-    position: fixed;
-    z-index: 3;
-    top: max(var(--control-edge), env(safe-area-inset-top));
-    right: max(var(--control-edge), env(safe-area-inset-right));
 }
 
 .control-header {
@@ -185,11 +167,14 @@ canvas:focus-visible {
     pointer-events: none;
 }
 
-.control-header h1 {
-    margin: 0;
-    font-size: 13px;
-    font-weight: 500;
-    letter-spacing: 0.06em;
+.control-header .back-link {
+    background: color-mix(in srgb, var(--glass) 82%, transparent);
+    box-shadow: 0 2px 14px #56392217;
+    backdrop-filter: blur(14px) saturate(1.24);
+}
+.control-header .back-link:hover {
+    color: var(--ink);
+    background: var(--glass);
 }
 
 .control-header .icon-button {
@@ -204,50 +189,10 @@ canvas:focus-visible {
     transform: translateX(-50%);
 }
 
-.control-panel {
-    max-height: calc(
-        100dvh - max(var(--control-edge), env(safe-area-inset-top)) -
-            max(var(--control-bottom), env(safe-area-inset-bottom)) - 112px
-    );
-    overflow: hidden;
-    border: 1px solid var(--line, #45677324);
-    border-radius: 18px;
-    background: var(--glass, #f8fcf7d9);
-    box-shadow: var(--shadow, 0 8px 32px #203e4c0c);
-    color: var(--ink, inherit);
-    backdrop-filter: blur(22px);
-    -webkit-backdrop-filter: blur(22px);
-}
-
-.release-link {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    min-height: 44px;
-    padding: 8px 12px;
-    border-radius: 9px;
-    color: var(--muted, currentColor);
-    font-size: 12px;
-    text-decoration: none;
-}
-
-.release-link:hover {
-    background: var(--surface, #ffffff80);
-    color: var(--ink, currentColor);
-}
-
-.error-download {
-    margin-top: 16px;
-}
-
 @media (max-width: 600px) {
     :root {
         --control-edge: 14px;
         --control-bottom: 16px;
-    }
-    .control-header h1 {
-        font-size: 12px;
     }
 }
 
@@ -259,8 +204,7 @@ canvas:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    button,
-    .release-link {
+    button {
         transition: none;
     }
 }
@@ -271,18 +215,17 @@ canvas:focus-visible {
         forced-color-adjust: preserve-parent-color;
     }
 
-    .control-toolbar,
-    .control-panel {
+    .control-toolbar {
         background: Canvas;
     }
 
+    .control-header .back-link,
     .icon-button {
         background: ButtonFace;
         color: ButtonText;
     }
 
-    .icon-button[aria-pressed="true"],
-    .icon-button[aria-expanded="true"] {
+    .icon-button[aria-pressed="true"] {
         background: Highlight;
         color: HighlightText;
     }

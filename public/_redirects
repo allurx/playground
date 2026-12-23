@@ -1,6 +1,12 @@
 # Copyright 2026 allurx
 # SPDX-License-Identifier: Apache-2.0
 
-# Preserve the previous download URL after downloads move to versioned releases.
-/tiny-bay/tiny-bay.html https://github.com/allurx/playground/releases 302
-/tiny-bay/tiny-bay https://github.com/allurx/playground/releases 302
+# Old standalone links now open the interactive work.
+/tiny-bay/tiny-bay.html /tiny-bay/ 302
+/tiny-bay/tiny-bay /tiny-bay/ 302
+
+# Both landmarks are now on the same planet.
+/tiny-bay.webp /illustrations/planet.webp 302
+/sky-island.webp /illustrations/planet.webp 302
+/illustrations/tiny-bay.webp /illustrations/planet.webp 302
+/illustrations/sky-island.webp /illustrations/planet.webp 302

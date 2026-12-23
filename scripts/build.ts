@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { cp, glob, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, glob, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,15 +24,6 @@ const pageUrls = [siteUrl.href];
 const projects: { name: string; output: URL }[] = [];
 
 // Reject known input failures before replacing a working preview or portable build.
-if (mode === "web") {
-    for (const path of ["public/", "shared/icons/", "index.html", "src/styles.css", "LICENSE.txt"]) {
-        const source = await stat(new URL(path, root));
-        if (path.endsWith("/") ? !source.isDirectory() : !source.isFile()) {
-            throw new Error(`Invalid collection build source: ${path}`);
-        }
-    }
-}
-
 for await (const manifest of glob("projects/*/package.json", { cwd: fileURLToPath(root) })) {
     const name = basename(dirname(manifest));
     const projectOutput = new URL(`projects/${name}/dist/${mode}/`, root);
@@ -51,17 +42,14 @@ for await (const manifest of glob("projects/*/package.json", { cwd: fileURLToPat
 }
 
 // Rebuild only the selected delivery, preserving the other build and preview watchers.
-await mkdir(output, { recursive: true });
-for (const entry of await readdir(output)) {
-    await rm(join(fileURLToPath(output), entry), { recursive: true, force: true });
-}
 if (mode === "web") {
-    await cp(new URL("public/", root), output, { recursive: true });
-    await cp(new URL("shared/icons/", root), new URL("shared/icons/", output), { recursive: true });
-    await cp(new URL("index.html", root), new URL("index.html", output));
-    await cp(new URL("LICENSE.txt", root), new URL("LICENSE.txt", output));
-    await mkdir(new URL("src/", output), { recursive: true });
-    await cp(new URL("src/styles.css", root), new URL("src/styles.css", output));
+    const { build } = await import("vite");
+    await build({ root: fileURLToPath(root) });
+} else {
+    await mkdir(output, { recursive: true });
+    for (const entry of await readdir(output)) {
+        await rm(join(fileURLToPath(output), entry), { recursive: true, force: true });
+    }
 }
 
 // Each workspace owns conversion; the collection only assembles its final assets.
