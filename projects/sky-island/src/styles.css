@@ -42,7 +42,6 @@ a {
     width: 100%;
     height: 100%;
     touch-action: none;
-    cursor: grab;
 }
 @media (scripting: none) {
     #loading,
@@ -51,7 +50,7 @@ a {
     }
 }
 #scene:active {
-    cursor: grabbing;
+    cursor: var(--drag, grabbing);
 }
 .loading-message {
     position: absolute;

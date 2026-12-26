@@ -4,6 +4,7 @@
  */
 
 @import "../shared/arrival.css";
+@import "../shared/cursors.css";
 
 :root {
     --ink: #08294d;
@@ -79,30 +80,38 @@ button:focus-visible {
     top: max(clamp(13px, 2dvh, 40px), env(safe-area-inset-top));
     right: max(var(--edge), env(safe-area-inset-right));
     display: none;
-    width: clamp(44px, 3.25vw, 58px);
-    aspect-ratio: 1;
+    width: 44px;
+    height: 44px;
     padding: 0;
     color: #14507a;
-    border: 1px solid #ffffff8c;
+    border: 0;
     border-radius: 50%;
-    background: #eefaffba;
-    cursor: pointer;
-    backdrop-filter: blur(12px);
+    background: transparent;
 }
 .ready #pause {
     display: flex;
 }
 #pause::before {
     content: "";
-    width: 54%;
-    height: 54%;
+    position: absolute;
+    inset: 6px;
+    border-radius: 50%;
+    border: 1px solid #ffffff8c;
+    background: #eefaffba;
+    backdrop-filter: blur(12px);
+}
+#pause::after {
+    content: "";
+    position: relative;
+    width: 18px;
+    height: 18px;
     background: currentColor;
     mask: url("../shared/icons/pause.svg") center/contain no-repeat;
 }
-#pause[aria-pressed="true"]::before {
+#pause[aria-pressed="true"]::after {
     mask-image: url("../shared/icons/play.svg");
 }
-#pause:hover {
+#pause:hover::before {
     background: #fff;
 }
 #main,
@@ -124,7 +133,6 @@ picture img {
 canvas {
     display: block;
     visibility: hidden;
-    cursor: grab;
     touch-action: none;
 }
 .ready canvas {
@@ -132,9 +140,6 @@ canvas {
 }
 .ready picture {
     visibility: hidden;
-}
-canvas.dragging {
-    cursor: grabbing;
 }
 canvas:focus-visible {
     outline: 3px solid var(--ink);
@@ -232,7 +237,8 @@ body[data-trip].returning::after {
     scale: 0.9;
 }
 @media (prefers-reduced-motion: no-preference) {
-    .work {
+    .work,
+    #pause {
         transition: opacity 0.17s;
     }
     .work .arrow {
@@ -241,15 +247,15 @@ body[data-trip].returning::after {
             scale 150ms,
             background 240ms;
     }
-    #pause {
-        transition:
-            background 160ms,
-            opacity 170ms;
+    #pause::before {
+        transition: background 160ms;
     }
 }
 @media (aspect-ratio < 1.4), (height < 460px) and (aspect-ratio < 1.7) {
-    .work {
+    .routes {
         --stacked: 1;
+    }
+    .work {
         font-size: clamp(19px, 3.2vw, 36px);
     }
     .castle {

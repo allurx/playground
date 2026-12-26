@@ -1,13 +1,26 @@
 <!-- Copyright 2026 allurx | SPDX-License-Identifier: Apache-2.0 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
     <defs>
-        <linearGradient id="sun" x2="0" y2="1">
-            <stop stop-color="#fff7b0"/>
-            <stop offset="1" stop-color="#ff9e60"/>
+        <radialGradient id="sea" cx=".3" cy=".17" r=".83">
+            <stop stop-color="#68ffe3"/>
+            <stop offset=".57" stop-color="#00b4c3"/>
+            <stop offset="1" stop-color="#1164c8"/>
+        </radialGradient>
+        <linearGradient id="ring" x2=".8" y2=".5">
+            <stop stop-color="#ff9836"/>
+            <stop offset="1" stop-color="#ffdd56"/>
         </linearGradient>
     </defs>
-    <path d="M9 26a15 15 0 1 1 29 0c-14 5-15-9-29 0" fill="url(#sun)"/>
-    <path d="M2 35Q11 21 24 28.5T46 27Q39 41 23 34T2 35" fill="#fff"/>
-    <path d="M10 40Q15 34 23 38T38 38Q33 46 23 43T10 40" fill="#a1efff"/>
-    <path d="m40 2 1.5 4.5L46 8l-4.5 1.5L40 14l-1.5-4.5L34 8l4.5-1.5z" fill="#fff"/>
+    <g stroke="#23194f" stroke-linejoin="round">
+        <circle cx="31" cy="36" r="23" fill="url(#sea)" stroke="none"/>
+        <path d="M8 35Q14 22 27 29T49 29Q40 44 25 37T8 35" fill="#dcfff1" stroke="none"/>
+        <circle cx="31" cy="36" r="23" fill="none" stroke-width="3"/>
+        <path d="M8 39C-5 61 59 34 53 27C76 30 43 50 21 54Q-8 59 8 39Z" fill="url(#ring)" stroke-width="2.8"/>
+        <g transform="rotate(20 41 17)" stroke-width="3">
+            <path d="M31 24V12L41 4l10 8v12Z" fill="#fff4cd"/>
+            <path d="M38 24v-5a3 3 0 0 1 6 0v5" fill="#332354" stroke="none"/>
+            <path d="M27 14L40 2q1-1 2 0l13 12Z" fill="#ff653a"/>
+        </g>
+        <path d="M13 2Q14 9 22 11Q15 12 13 20Q12 13 4 11Q11 9 13 2Z" fill="#ffdf5d" stroke-width="2.4"/>
+    </g>
 </svg>

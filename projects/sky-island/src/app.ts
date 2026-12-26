@@ -5,7 +5,7 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { element, connectReturnLink } from "../../../shared/controls.ts";
+import { bindLandmarkHover, element, connectReturnLink } from "../../../shared/controls.ts";
 import { createFrameLoop } from "../../../shared/frame-loop.ts";
 import { createLighting } from "../../../shared/lighting.ts";
 import { createWorld } from "./world.ts";
@@ -56,6 +56,8 @@ async function start() {
     const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 180);
     const lightPass = createLighting(renderer, camera);
     const controls = new OrbitControls(camera, canvas);
+    // OrbitControls writes an inline "auto" when connecting to the canvas.
+    canvas.style.removeProperty("cursor");
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.enablePan = false;
@@ -193,9 +195,9 @@ async function start() {
         });
     }
 
-    function inspect(event: PointerEvent) {
+    function landmarkAt(clientX: number, clientY: number) {
         const bounds = canvas.getBoundingClientRect();
-        const pointer = new THREE.Vector2(event.clientX - bounds.left, event.clientY - bounds.top);
+        const pointer = new THREE.Vector2(clientX - bounds.left, clientY - bounds.top);
         const hits = [];
         for (const feature of features) {
             const { point, radius } = feature;
@@ -209,18 +211,16 @@ async function start() {
             if (distance <= Math.max(22, projectedRadius)) hits.push({ feature, distance });
         }
 
-        // Raycast only on taps within a projected target. Nearer rock, trees
+        // Raycast only within a projected target. Nearer rock, trees
         // and buildings must hide a target when viewed from the other side.
         const raycaster = new THREE.Raycaster();
         for (const { feature } of hits.sort((a, b) => a.distance - b.distance)) {
             const direction = feature.point.clone().sub(camera.position);
             raycaster.far = direction.length() - 0.16;
             raycaster.set(camera.position, direction.normalize());
-            if (raycaster.intersectObjects(occluders, false).length === 0) {
-                feature.action();
-                return;
-            }
+            if (raycaster.intersectObjects(occluders, false).length === 0) return feature.action;
         }
+        return undefined;
     }
 
     function stopOrbit() {
@@ -248,8 +248,9 @@ async function start() {
         if (press?.pointerId !== event.pointerId) return;
         const tap = Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 6;
         cancelPress();
-        if (tap && active) inspect(event);
+        if (tap && active) landmarkAt(event.clientX, event.clientY)?.();
     });
+    bindLandmarkHover(canvas, (x, y) => !flight && !!landmarkAt(x, y));
     canvas.addEventListener("pointercancel", cancelPress);
     canvas.addEventListener("lostpointercapture", cancelPress);
     window.addEventListener("blur", cancelPress);

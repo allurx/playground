@@ -195,7 +195,7 @@ async function startBay() {
     function endDrag() {
         world.objects.boat.held = false;
         input.drag = null;
-        canvas.classList.remove("is-grabbing");
+        canvas.classList.remove("is-grabbing", "is-water");
     }
     function beginDrag(e: PointerEvent, x: number, y: number) {
         clearHover();
@@ -210,6 +210,7 @@ async function startBay() {
             world.objects.boat.held = true;
         } else if (pk.kind === "water") {
             input.drag = { kind: "water", last: pk.q, lt: performance.now(), moved: false };
+            canvas.classList.replace("is-grabbing", "is-water");
         } else input.drag = { kind: "orbit", x, y };
     }
     function moveDrag(x: number, y: number) {
@@ -311,6 +312,7 @@ async function startBay() {
             world.water.stir(input.drag.last[0], input.drag.last[2], 1.6);
         }
         endDrag();
+        if (e.type === "pointerup" && e.pointerType === "mouse") hover(...rel(e));
     };
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
@@ -321,7 +323,7 @@ async function startBay() {
         input.pinch = null;
     });
     canvas.addEventListener("pointerleave", (e) => {
-        if (e.pointerType === "mouse") clearHover();
+        if (e.pointerType === "mouse" && !input.drag) clearHover();
     });
     canvas.addEventListener(
         "wheel",
@@ -331,15 +333,11 @@ async function startBay() {
         },
         { passive: false }
     );
-    let hoverAt = 0;
     function clearHover() {
         canvas.classList.remove("is-pick", "is-water");
     }
     function hover(x: number, y: number) {
         if (input.paused) return;
-        const now = performance.now();
-        if (now - hoverAt < 30) return;
-        hoverAt = now;
         const pk = pickAt(x, y, world),
             k = pk.kind;
         canvas.classList.toggle("is-pick", k === "boat");

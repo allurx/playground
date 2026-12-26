@@ -1,0 +1,30 @@
+/*
+ * Copyright 2026 allurx
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Use native cursor hotspots, including when pointer capture crosses a control. */
+@media (any-pointer: fine) and (forced-colors: none) {
+    :root {
+        --navigate: url("./icons/navigate.svg?inline") 3 3, grab;
+        --choose: url("./icons/choose.svg?inline") 9 2, pointer;
+        --drag: url("./icons/drag.svg?inline") 12 11, grabbing;
+        cursor:
+            url("./icons/navigate.svg?inline") 3 3,
+            default;
+    }
+}
+
+canvas[tabindex] {
+    cursor: var(--navigate, grab);
+}
+
+a[href],
+button:enabled,
+canvas.is-target {
+    cursor: var(--choose, pointer);
+}
+
+canvas.dragging {
+    cursor: var(--drag, grabbing);
+}

@@ -6,14 +6,18 @@
 import * as THREE from "three";
 import { createLighting } from "../shared/lighting.ts";
 import { createDroplets } from "./sky.ts";
+import { createWake } from "./wake.ts";
 
 export function createDaylight(renderer: THREE.WebGLRenderer, camera: THREE.OrthographicCamera) {
     const sun = new THREE.Uniform(new THREE.Vector2());
     const travel = new THREE.Uniform(0);
+    const wake = createWake();
+    const size = new THREE.Vector2();
     const lighting = createLighting(renderer, camera, {
-        uniforms: { sun, travel },
-        declarations: "uniform vec2 sun; uniform float travel;",
+        uniforms: { sun, travel, ...wake.uniforms },
+        declarations: `uniform vec2 sun; uniform float travel; ${wake.declarations}`,
         fragment: `
+                base=refractWake(screen,base);
                 vec2 light=(screen-sun)*span;
                 float halo=exp(-length(light)*1.07);
                 base+=vec3(1.05,.68,.32)*halo;
@@ -46,11 +50,13 @@ export function createDaylight(renderer: THREE.WebGLRenderer, camera: THREE.Orth
     const drops = createDroplets(lighting.image);
     lighting.pass.add(drops.mesh);
     const render = (scene: THREE.Scene, light: THREE.Vector2, time: number, progress: number) => {
+        renderer.getSize(size);
+        wake.update(size.x, size.y);
         sun.value.copy(light);
         travel.value = progress;
         drops.clock.value = time;
         drops.mesh.visible = progress === 0;
         lighting.render(scene);
     };
-    return { render };
+    return { render, wake };
 }

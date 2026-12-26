@@ -4,6 +4,7 @@
  */
 
 @import "./arrival.css";
+@import "./cursors.css";
 
 :root {
     --ink: #482e22;
@@ -26,7 +27,6 @@ a {
 button {
     font: inherit;
     color: inherit;
-    cursor: pointer;
     transition:
         color 160ms,
         background 160ms,

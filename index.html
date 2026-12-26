@@ -27,13 +27,14 @@ SPDX-License-Identifier: Apache-2.0
                 <source media="(aspect-ratio < 1.4)" srcset="/illustrations/planet-square.webp" />
                 <img src="/illustrations/planet.webp" alt="" fetchpriority="high" />
             </picture>
-            <canvas id="planet" tabindex="0" inert aria-label="袖珍星球，拖动或使用方向键旋转，按 Home 键复位"></canvas>
-            <svg class="routes" aria-hidden="true">
-                <path id="bay-route" />
-                <circle id="bay-pin" r="4" />
-                <path id="castle-route" />
-                <circle id="castle-pin" r="4" />
-            </svg>
+            <canvas
+                id="planet"
+                tabindex="0"
+                inert
+                aria-label="袖珍星球，拖动或用方向键自由旋转，滚轮、双指捏合或加减键缩放，Home 键复位"
+                aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - Home"
+            ></canvas>
+            <svg class="routes" aria-hidden="true"></svg>
             <a class="work bay" href="./tiny-bay/" aria-describedby="bay-description">
                 小小海湾<span class="arrow" aria-hidden="true"></span>
             </a>

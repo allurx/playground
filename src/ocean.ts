@@ -142,6 +142,16 @@ const fragmentShader = `
         vec2 breakUp = texture2D(waves,uv1 + vec2(t*.015,t*.036) + slow*.04).rg-.5;
         vec2 ripples = texture2D(waves,uv1*2.15 + vec2(t*.066,-t*.043) + swell*.065).rg-.5;
         vec2 grain = texture2D(waves,uv1*vec2(5.1,3.4) + vec2(-t*.039,t*.09) + breakUp*.09).rg;
+        // From the side the frontal projection collapses into streaks.
+        // Crossfade to the other tangent plane around each shoulder.
+        float side=smoothstep(4.,8.,abs(p.x))*(1.-smoothstep(1.8,6.5,abs(point.z)));
+        if(side>0.){
+            vec2 flank=vec2(point.z,p.y)*vec2(.29,.69)+slow*.11;
+            swell=mix(swell,texture2D(waves,flank*.38+vec2(-t*.014,t*.011)).rg-.5,side);
+            breakUp=mix(breakUp,texture2D(waves,flank+vec2(t*.015,t*.036)).rg-.5,side);
+            ripples=mix(ripples,texture2D(waves,flank*2.15+vec2(t*.066,-t*.043)+swell*.065).rg-.5,side);
+            grain=mix(grain,texture2D(waves,flank*vec2(5.1,3.4)+vec2(-t*.039,t*.09)).rg,side);
+        }
         vec2 slope = slow*.29 + swell*.54 + breakUp*.72 + ripples*.75 + (grain-.5)*.86;
         float light = .35*slow.y + .21*swell.y + breakUp.y*.25 + ripples.y*.27;
 

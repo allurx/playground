@@ -13,6 +13,34 @@ export function element<T extends Element>(selector: string, type: new () => T):
 }
 
 /**
+ * Picking the full 3D scene can take several milliseconds. Wait for the
+ * pointer to settle and leave activation to the scene's own tap handler.
+ */
+export function bindLandmarkHover(canvas: HTMLCanvasElement, hitTest: (x: number, y: number) => boolean) {
+    let pending: number | undefined;
+    function clear() {
+        window.clearTimeout(pending);
+        canvas.classList.remove("is-target");
+    }
+
+    function hover(event: PointerEvent) {
+        if (event.pointerType !== "mouse" || event.buttons) return;
+        window.clearTimeout(pending);
+        pending = window.setTimeout(() => {
+            canvas.classList.toggle("is-target", !canvas.inert && hitTest(event.clientX, event.clientY));
+        }, 80);
+    }
+
+    canvas.addEventListener("pointermove", hover);
+    canvas.addEventListener("pointerup", hover);
+    canvas.addEventListener("pointerdown", clear);
+    canvas.addEventListener("pointerleave", clear);
+    canvas.addEventListener("wheel", clear, { passive: true });
+    canvas.addEventListener("keydown", clear);
+    window.addEventListener("blur", clear);
+}
+
+/**
  * A previous gallery entry can restore its live scene from the back/forward cache.
  * Keep normal links for direct visits, standalone files and other navigation histories.
  */

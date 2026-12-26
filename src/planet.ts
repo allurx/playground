@@ -5,21 +5,18 @@
 
 import * as THREE from "three";
 import { createFrameLoop } from "../shared/frame-loop.ts";
-import { element } from "../shared/controls.ts";
+import { bindLandmarkHover, element } from "../shared/controls.ts";
 import { createDaylight } from "./daylight.ts";
 import { createJourney } from "./journey.ts";
-import { bindRotation } from "./rotation.ts";
+import { bindOrbit } from "./orbit.ts";
 import { createLabels } from "./labels.ts";
 import { createBackdrop } from "./sky.ts";
-import { createHighlands } from "./highlands.ts";
-import { createHarbour } from "./harbour.ts";
+import { createLandmarks } from "./landmarks.ts";
 import { createOcean } from "./ocean.ts";
 import { createFlight, createFlyingFish } from "./flight.ts";
 
 const canvas = element("#planet", HTMLCanvasElement);
 const pause = element("#pause", HTMLButtonElement);
-const castle = element(".castle", HTMLAnchorElement);
-const bay = element(".bay", HTMLAnchorElement);
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const contrast = matchMedia("(forced-colors: active)");
 
@@ -54,41 +51,39 @@ function start(context: WebGL2RenderingContext) {
     let daylight = createDaylight(renderer, camera);
     const globe = new THREE.Group();
     const ocean = createOcean();
-    const harbour = createHarbour();
-    const highlands = createHighlands();
+    const landmarks = createLandmarks();
     const flight = createFlight();
     const fish = createFlyingFish();
-    globe.add(ocean.group, harbour.group, highlands.group, fish.group);
+    globe.add(ocean.group, ...landmarks.map(({ model }) => model.group), fish.group);
     const sky = createBackdrop();
     scene.add(sky.background, globe, flight.group);
 
     const pointer = new THREE.Vector2();
-    const labels = createLabels(bay, castle, pause);
+    const labels = createLabels(landmarks, pause);
     const gaze = new THREE.Vector2();
     const requestFrame = createFrameLoop(draw);
     let time = 0;
     let paused = reduced.matches;
-    let active = false;
     const journey = createJourney(
         canvas,
-        bay,
-        castle,
+        landmarks,
         globe,
         camera,
-        () => active && !paused && !contrast.matches && !reduced.matches,
+        () => !canvas.inert && !paused && !contrast.matches && !reduced.matches,
         requestFrame
     );
     let span = 0;
-    let lastTilt = Number.NaN;
+    let aspect = 1;
 
-    // Raise the upper edge as the summit tips away, with the sea still inside the lower edge.
-    function frameGlobe(tilt: number) {
-        if (tilt === lastTilt) return;
-        lastTilt = tilt;
-        const half = span * 0.5;
-        const center = 1.78 + Math.max(-tilt, 0) * 3.1;
-        camera.top = center + half;
-        camera.bottom = center - half;
+    // The viewport and user zoom determine the framing. A journey can
+    // animate camera.zoom independently without changing the user's view.
+    function frameGlobe() {
+        const half = (span * 0.5) / orbit.zoom;
+        if (camera.top === 1.78 + half && camera.right === half * aspect) return;
+        camera.top = 1.78 + half;
+        camera.bottom = 1.78 - half;
+        camera.left = -half * aspect;
+        camera.right = half * aspect;
         camera.updateProjectionMatrix();
         sky.resize(camera);
     }
@@ -98,52 +93,59 @@ function start(context: WebGL2RenderingContext) {
         if (!width || !height) return;
         const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2400000 / (width * height)));
         renderer.setDrawingBufferSize(width, height, scale);
-        const aspect = width / height;
-        const spaceForLinks = labels.resize(width, height);
-        span = Math.max(25.2, 26.9 / aspect, spaceForLinks);
-        camera.left = (-span * aspect) / 2;
-        camera.right = -camera.left;
-        lastTilt = Number.NaN;
-        frameGlobe(globe.rotation.x);
+        aspect = width / height;
+        span = Math.max(25.2, 26.9 / aspect, labels.resize(width, height));
+        frameGlobe();
         requestFrame();
     }
 
     function syncPause() {
+        if (paused) daylight?.wake.clear();
         pause.setAttribute("aria-pressed", String(paused));
         pause.title = paused ? "播放动画" : "暂停动画";
         requestFrame();
     }
 
     function draw(delta: number) {
-        if (!active || contrast.matches || context.isContextLost()) return;
+        if (canvas.inert || contrast.matches || context.isContextLost()) return;
         if (!paused) time += delta;
         const t = paused ? 0 : 1 - Math.exp(-delta * 3);
         gaze.lerp(pointer, t);
-        if (!journey.active) rotation.update(time, gaze);
-        frameGlobe(globe.rotation.x);
+        if (!journey.active) orbit.update(time, gaze);
+        const travel = journey.update(delta, orbit.zoom);
+        if (travel === null) return;
+        frameGlobe();
         flight.update(time);
         fish.update(time);
         ocean.update(time);
-        harbour.update(time);
-        highlands.update(time);
+        for (const { model } of landmarks) model.update(time);
         sky.update(time, gaze);
-        const travel = journey.update(delta);
-        if (travel === null) return;
-        if (daylight) daylight.render(scene, sky.sun, time, travel);
-        else renderer.render(scene, camera);
+        try {
+            if (daylight) daylight.render(scene, sky.sun, time, travel);
+            else renderer.render(scene, camera);
+        } catch (error) {
+            console.error("Planet rendering failed", error);
+            suspend();
+            return;
+        }
         if (!journey.active) labels.update(globe, camera);
         if (!journey.returning && (!paused || journey.active)) requestFrame();
     }
 
     function setReady(ready: boolean) {
-        active = ready;
         canvas.inert = !ready;
         document.body.classList.toggle("ready", ready);
     }
 
-    // Keep both native links usable independently of WebGL picking and dragging.
+    function suspend() {
+        orbit.release();
+        setReady(false);
+        journey.interrupt();
+    }
+
+    // Include the ocean in the hit test so it occludes landmarks on the far side.
     const picker = new THREE.Raycaster();
-    function select(x: number, y: number) {
+    function landmarkAt(x: number, y: number) {
         const box = canvas.getBoundingClientRect();
         picker.setFromCamera(
             new THREE.Vector2(((x - box.left) / box.width) * 2 - 1, 1 - ((y - box.top) / box.height) * 2),
@@ -153,11 +155,19 @@ function start(context: WebGL2RenderingContext) {
         if (!hit) return;
         let root: THREE.Object3D = hit.object;
         while (root.parent && root.parent !== globe) root = root.parent;
-        if (root === highlands.group) journey.enter(castle);
-        if (root === harbour.group) journey.enter(bay);
+        return landmarks.find(({ model }) => model.group === root);
     }
 
-    const rotation = bindRotation(canvas, globe, pointer, requestFrame, select);
+    const orbit = bindOrbit(canvas, globe, pointer, requestFrame, (x, y) => {
+        const place = landmarkAt(x, y);
+        if (place) journey.enter(place);
+    });
+    bindLandmarkHover(canvas, (x, y) => !journey.active && !!landmarkAt(x, y));
+    canvas.addEventListener("pointermove", (event) => {
+        if (event.pointerType === "mouse" && !event.buttons && !paused && !reduced.matches && !journey.active) {
+            daylight?.wake.move(event.offsetX, canvas.clientHeight - event.offsetY);
+        }
+    });
     pause.addEventListener("click", () => {
         paused = !paused;
         syncPause();
@@ -170,15 +180,11 @@ function start(context: WebGL2RenderingContext) {
         }
     });
     contrast.addEventListener("change", () => {
-        rotation.release();
+        orbit.release();
         journey.interrupt();
         requestFrame();
     });
-    canvas.addEventListener("webglcontextlost", () => {
-        rotation.release();
-        setReady(false);
-        journey.interrupt();
-    });
+    canvas.addEventListener("webglcontextlost", suspend);
     canvas.addEventListener("webglcontextrestored", () => {
         // The multisampled buffers belonged to the previous context.
         daylight = createDaylight(renderer, camera);
@@ -194,7 +200,7 @@ function start(context: WebGL2RenderingContext) {
     observer.observe(canvas);
     window.addEventListener("pagehide", (event) => {
         if (event.persisted) return;
-        active = false;
+        canvas.inert = true;
         observer.disconnect();
         renderer.dispose();
     });
