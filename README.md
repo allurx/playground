@@ -42,7 +42,7 @@ WebGPU 需要安全上下文。电脑上的 localhost 与其他设备上的局�
 
 ### 新增作品
 
-1. 在 `projects/<name>/` 创建 workspace，沿用已有作品的配置结构。声明自己的专用依赖，提供 `build`、`build:portable`、`type-check` 和 `dev` 命令，并在 Vite 配置中使用 `projectConfig`。
+1. 在 `projects/<name>/` 创建 workspace，沿用已有作品的配置结构。目录名用小写英文字母和数字，单词之间可用单个连字符分隔，以便[打包发布附件](scripts/package-release.ts)。声明自己的专用依赖，提供 `build`、`build:portable`、`type-check` 和 `dev` 命令，并在 Vite 配置中使用 `projectConfig`。
 2. 共用控件引入 `shared/controls.css`；作品自行维护场景配色与特有功能。共享 SVG 在构建时内嵌，两种交付均不依赖额外的图标请求。
 3. 运行根目录 `npm install` 更新工作区锁文件，在 `index.html` 添加作品链接与简短介绍。在[星球地标](src/landmarks.ts)中关联模型、连线端点、镜头焦点和转场效果。地标 `id` 对应链接的类名和作品页的 `data-work`，两端的转场底色见[入场样式](shared/arrival.css)。在[首页样式](src/styles.css)中安排标题，核对横竖屏下的间距和遮挡。场景修改后，从实际画布更新 `public/illustrations/` 中的封面。
 4. 运行 `npm run verify`，并分别验证 Web 和单文件的实际运行。根构建、类型检查与发布打包自动遍历作品，无需逐件复制 CI 或修改聚合清单。
@@ -65,7 +65,7 @@ Web 版使用独立脚本、样式和资源，通过 HTTP 或 HTTPS 访问。单
 
 ## 部署与发布
 
-站点使用 Cloudflare Workers Static Assets，域名与 `dist/web/` 资源目录见 [wrangler.jsonc](wrangler.jsonc)。GitHub Actions 调用 allurx-build 的共享工作流，验证通过后部署同一次构建的 Web 产物；本地 `npm run deploy` 只部署已有产物。
+站点使用 Cloudflare Workers Static Assets，域名与 `dist/web/` 资源目录见 [wrangler.jsonc](wrangler.jsonc)。[CI 工作流](.github/workflows/ci.yml)对 PR 只做验证。推送到 `main` 或在该分支手动触发工作流时，验证通过后部署同一次构建的 Web 产物。本地 `npm run deploy` 只部署已有产物。
 
 操作与凭据要求见 [allurx-build 静态站点部署指南](https://github.com/allurx/allurx-build/blob/main/docs/cloudflare-static-site.md)。工作流固定完整 commit SHA，配置包使用精确发行版本，二者独立维护。[Renovate 配置](.github/renovate.json)继承[共享依赖策略](https://github.com/allurx/allurx-build/blob/main/docs/dependency-updates.md)。
 
@@ -75,4 +75,4 @@ Web 版使用独立脚本、样式和资源，通过 HTTP 或 HTTPS 访问。单
 
 ## 许可证
 
-项目采用 [Apache License 2.0](LICENSE.txt)，根 `LICENSE.txt` 是唯一维护源。Web 构建交付项目许可证与实际运行依赖的第三方声明；单文件构建将相同内容完整嵌入 HTML。首页和云上城堡包含 Three.js 的 MIT 声明。
+项目采用 [Apache License 2.0](LICENSE.txt)。Web 构建交付项目许可证和实际打包的第三方代码声明，单文件构建将相同内容嵌入 HTML。首页和云上城堡包含 Three.js、LTC 着色器和 Geometric Tools 的声明，云上城堡还包含 Mapbox Earcut 的声明。第三方声明的来源和适用范围见[构建配置](build/project-config.ts)。

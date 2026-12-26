@@ -7,7 +7,7 @@ import { globSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { defineConfig, mergeConfig, normalizePath, type Plugin } from "vite";
 import base from "@allurx/js-config/vite";
-import { deliveryPlugin, threeNotice, threeWeb } from "./build/project-config.ts";
+import { deliveryPlugin, threeNotices, threeWeb } from "./build/project-config.ts";
 
 /**
  * Serve workspace sources at the same public addresses as the assembled site.
@@ -74,6 +74,6 @@ export default mergeConfig(
             outDir: "dist/web",
             rolldownOptions: { input: ["index.html", "404.html"] },
         },
-        plugins: [projectRoutes(), deliveryPlugin([threeNotice])],
+        plugins: [projectRoutes(), deliveryPlugin(threeNotices)],
     })
 );
