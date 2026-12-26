@@ -5,7 +5,7 @@
 
 import { type Vec3, type Vec2, clamp, lerp } from "./math.ts";
 import { World } from "./simulation.ts";
-import { Renderer } from "./renderer.ts";
+import { Renderer, WebGPUUnavailableError } from "./renderer.ts";
 import { cam, CAM0, fitDist, pickAt, screenRay, waterHit, view, updateCamera } from "./camera.ts";
 import { terrainH } from "./terrain.ts";
 
@@ -57,7 +57,7 @@ async function startBay() {
             showFallback("图形设备的连接中断了。请重新加载页面，让小岛再次浮现。", true);
         });
     } catch (e) {
-        showFallback();
+        showFallback(e instanceof WebGPUUnavailableError ? undefined : "场景加载失败，请重新加载后再试。");
         console.error("Scene initialization failed:", e);
         return;
     }
@@ -365,14 +365,8 @@ async function startBay() {
                 world.reset();
             }
         }
-        const w = canvas.clientWidth,
-            h = canvas.clientHeight;
-        const previousFit = fitDist();
-        view.w = w;
-        view.h = h;
-        const nextFit = fitDist();
-        if (nextFit !== previousFit) cam.dist = clamp(nextFit * input.zoom, 3.2, 36);
-        updateCamera(canvas);
+
+        updateCamera(canvas.clientWidth, canvas.clientHeight, input.zoom);
         renderer.render(view);
         if (!input.paused) requestFrame();
     }

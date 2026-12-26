@@ -124,6 +124,9 @@ const ADD: GPUBlendState = {
     color: { srcFactor: "one", dstFactor: "one", operation: "add" },
     alpha: { srcFactor: "one", dstFactor: "one", operation: "add" },
 };
+
+export class WebGPUUnavailableError extends Error {}
+
 export class Renderer {
     canvas: HTMLCanvasElement;
     dev: GPUDevice;
@@ -172,9 +175,10 @@ export class Renderer {
         onFailure?: (info: GPUDeviceLostInfo | GPUError) => void
     ) {
         const gpu = (navigator as { gpu?: GPU }).gpu;
-        if (!gpu) throw new Error("nogpu");
+        if (!gpu) throw new WebGPUUnavailableError("WebGPU is unavailable");
         const adapter = await gpu.requestAdapter();
-        if (!adapter) throw new Error("noadapter");
+        if (!adapter) throw new WebGPUUnavailableError("No WebGPU adapter available");
+
         const sky = new Image();
         sky.src = new URL("./assets/firmament.webp", import.meta.url).href;
         await sky.decode();
@@ -216,7 +220,7 @@ export class Renderer {
             }
         });
         const context = canvas.getContext("webgpu");
-        if (!context) throw new Error("nogpucontext");
+        if (!context) throw new WebGPUUnavailableError("No WebGPU canvas context available");
         this.ctx = context;
         this.format = navigator.gpu.getPreferredCanvasFormat();
         this.ctx.configure({ device: dev, format: this.format, alphaMode: "opaque" });

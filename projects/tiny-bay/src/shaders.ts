@@ -603,7 +603,7 @@ struct WOut {
 
 // Only solids at the local waterline contribute a meniscus. A floe cannot cast a ring over the distant bed.
 fn waterContact(px: vec2i, depth: f32) -> f32 {
-  let d = textureLoad(distTex, px, 0).r;
+  let d = textureLoad(distTex, clamp(px, vec2i(0), vec2i(F.res.xy) - 1), 0).r;
   return 1.0 - smoothstep(.026, .075, abs(depth - d));
 }
 

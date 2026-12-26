@@ -25,19 +25,28 @@ element("#retry", HTMLButtonElement).addEventListener("click", () => {
     window.location.reload();
 });
 
-function showError(message: string) {
+function showError(message?: string) {
+    if (!errorPanel.hidden) return;
     loading.hidden = true;
     errorPanel.hidden = false;
     canvas.inert = true;
     canvas.hidden = true;
     toolbar.hidden = true;
     toolbar.inert = true;
-    element("#error-detail", HTMLParagraphElement).textContent = message;
+    if (message) element("#error-detail", HTMLParagraphElement).textContent = message;
     element("#retry", HTMLButtonElement).focus();
 }
 
 async function start() {
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    let renderer: THREE.WebGLRenderer;
+    try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    } catch (error) {
+        console.error("WebGL renderer initialization failed", error);
+        showError();
+        return;
+    }
+
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.NeutralToneMapping;
@@ -74,7 +83,20 @@ async function start() {
     fill.position.set(-12, 7, 19);
     scene.add(fill);
 
+    // The context can be lost while the panorama is still loading.
+    let active = false;
+    const observer = new ResizeObserver(resize);
+    canvas.addEventListener("webglcontextlost", (event) => {
+        event.preventDefault();
+        active = false;
+        observer.disconnect();
+        controls.enabled = false;
+        showError("图形渲染已中断。请重新加载场景。若再次发生，可关闭其他占用显卡的页面后重试。");
+    });
+
     const atmosphere = await createAtmosphere(camera, sunlight);
+    if (!errorPanel.hidden) return;
+
     const world = createWorld();
     const landmarks = createLandmarks();
     scene.add(atmosphere.backdrop, atmosphere.mist, world.group, landmarks.group);
@@ -83,13 +105,24 @@ async function start() {
     let paused = reducedMotion.matches;
     let orbit = !reducedMotion.matches;
     let elapsed = 9;
-    let active = false;
     const requestFrame = createFrameLoop(render);
     let flight: ((delta: number) => void) | undefined;
+
+    // OrbitControls applies the remaining rotation when damping is disabled.
+    // Consume it without moving the camera away from the displayed view.
+    function clearInertia() {
+        const position = camera.position.clone();
+        controls.enableDamping = false;
+        controls.update(0);
+        camera.position.copy(position);
+        controls.enableDamping = true;
+        controls.update(0);
+    }
 
     // Interpolate in orbit coordinates so the camera stays outside the island, even from the rear.
     function goTo(target: THREE.Vector3, offset: THREE.Vector3, name: string) {
         stopOrbit();
+        clearInertia();
 
         const origin = controls.target.clone();
         const start = new THREE.Spherical().setFromVector3(camera.position.clone().sub(origin));
@@ -98,9 +131,6 @@ async function start() {
         end.theta = start.theta + Math.atan2(Math.sin(turn), Math.cos(turn));
         const arc = new THREE.Spherical();
         let progress = 0;
-        controls.enableDamping = false;
-        controls.update(0);
-        controls.enableDamping = true;
         flight = (delta) => {
             progress = reducedMotion.matches ? 1 : Math.min(progress + delta / 1.2, 1);
             const t = THREE.MathUtils.smootherstep(progress, 0, 1);
@@ -239,15 +269,12 @@ async function start() {
         orbit = !reducedMotion.matches;
         syncControls();
         flight = undefined;
+        clearInertia();
         controls.minDistance = 20;
-        // Consume drag inertia before resetting so the new view stays in place.
-        controls.enableDamping = false;
-        controls.update(0);
         controls.target.set(0, 0.47, 0);
         camera.position.set(8.4, 10.65, 36.1);
         camera.zoom = 1;
         controls.update(0);
-        controls.enableDamping = true;
     }
 
     function resize() {
@@ -266,7 +293,8 @@ async function start() {
     function setPaused(value: boolean) {
         paused = value;
         syncControls();
-        if (!paused) requestFrame();
+        if (paused) clearInertia();
+        else requestFrame();
         announcement.textContent = paused ? "已暂停" : "已继续";
     }
 
@@ -343,20 +371,11 @@ async function start() {
         }
     });
 
-    const observer = new ResizeObserver(resize);
     reducedMotion.addEventListener("change", (event) => {
         if (event.matches) {
             orbit = false;
             setPaused(true);
         }
-    });
-
-    canvas.addEventListener("webglcontextlost", (event) => {
-        event.preventDefault();
-        active = false;
-        observer.disconnect();
-        controls.enabled = false;
-        showError("图形渲染已中断。请重新加载场景；若再次发生，可关闭其他占用显卡的页面后重试。");
     });
 
     window.addEventListener("pagehide", (event) => {
@@ -405,5 +424,5 @@ async function start() {
 
 void start().catch((error: unknown) => {
     console.error("Sky island initialization failed", error);
-    showError("场景初始化失败。请使用支持 WebGL 2 的浏览器，并确认已开启硬件加速。");
+    showError("场景加载失败，请重新加载后再试。");
 });
