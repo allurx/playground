@@ -203,6 +203,10 @@ async function start() {
         // Ignore camera-facing smoke and spray, whose quads extend beyond the visible wisps.
         const hit = raycaster.intersectObject(world.group).find(({ object }) => {
             if (!(object instanceof THREE.Mesh)) return false;
+            // Raycaster also visits invisible groups, including the dormant lightning.
+            for (let node: THREE.Object3D | null = object; node; node = node.parent) {
+                if (!node.visible) return false;
+            }
             const { material } = object as THREE.Mesh;
             return Array.isArray(material) || material.depthWrite;
         });
