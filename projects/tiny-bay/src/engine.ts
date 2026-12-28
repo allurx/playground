@@ -8,16 +8,16 @@ import { World } from "./simulation.ts";
 import { Renderer, WebGPUUnavailableError } from "./renderer.ts";
 import { cam, CAM0, fitDist, limitDistance, pickAt, screenRay, waterHit, view, updateCamera } from "./camera.ts";
 
-import { element, connectReturnLink } from "../../../shared/controls.ts";
+import { element, connectReturnLink, wheelDeltaPixels } from "../../../shared/controls.ts";
 import { createFrameLoop } from "../../../shared/frame-loop.ts";
 import type { SceneState } from "./scene-api.ts";
 
-type Drag = { kind: "orbit"; x: number; y: number } | { kind: "water"; last: Vec3 | null; lt: number; moved: boolean };
+type Drag = { kind: "orbit" } | { kind: "water"; last: Vec3 | null; lt: number; moved: boolean };
 interface InputState {
     paused: boolean;
     drag: Drag | null;
     pointers: Map<number, Vec2>;
-    pinch: { d: number; dist: number; mx: number; my: number } | null;
+    mouse: Vec2 | null;
     zoom: number;
 }
 
@@ -32,7 +32,7 @@ async function startOcean() {
         paused: false,
         drag: null,
         pointers: new Map(),
-        pinch: null,
+        mouse: null,
         zoom: 1,
     };
     const showFallback = (msg?: string, interrupted = false) => {
@@ -69,7 +69,13 @@ async function startOcean() {
         clarity: world.clarity,
         light: world.light,
     });
-    const requestFrame = createFrameLoop(frame);
+    const scheduleFrame = createFrameLoop(frame);
+    // Refresh the cursor after input or a layout change, without tracing a ray on every wave frame.
+    let refreshHover = false;
+    const requestFrame = () => {
+        refreshHover = true;
+        scheduleFrame();
+    };
     const changed = () => {
         requestFrame();
         window.dispatchEvent(new CustomEvent("scene:change", { detail: getState() }));
@@ -103,7 +109,7 @@ async function startOcean() {
         world.water.stir(-0.65, 1.3, 1.6);
     };
     const reset = () => {
-        endDrag();
+        cancelGesture();
         world.reset();
         world.setTide(0);
         applyPalette("lagoon");
@@ -112,10 +118,7 @@ async function startOcean() {
     };
     const applyPause = (on: boolean) => {
         input.paused = on;
-        if (on) {
-            endDrag();
-            clearHover();
-        }
+        if (on) cancelGesture();
         pause.setAttribute("aria-pressed", String(on));
         pause.title = on ? "继续" : "暂停";
         status.textContent = on ? "时间暂歇" : "动画已继续";
@@ -136,10 +139,7 @@ async function startOcean() {
     });
     let surfacePose = { ...CAM0, zoom: 1 };
     function toggleDepth() {
-        endDrag();
-        input.pinch = null;
-        input.pointers.clear();
-        clearHover();
+        cancelGesture();
         if (cam.submerged) {
             cam.az = surfacePose.az;
             cam.el = surfacePose.el;
@@ -161,6 +161,7 @@ async function startOcean() {
     dive.addEventListener("click", toggleDepth);
     const resetView = () => {
         if (cam.submerged) toggleDepth();
+        else cancelGesture();
         cam.az = CAM0.az;
         cam.el = CAM0.el;
         cam.dist = fitDist();
@@ -201,7 +202,7 @@ async function startOcean() {
                 tilt(arrow[1]);
                 requestFrame();
             }
-            if (!e.repeat && e.key.toLowerCase() === "w") ripple();
+            if (!cam.submerged && !e.repeat && e.key.toLowerCase() === "w") ripple();
             if (!e.repeat && e.key.toLowerCase() === "d") toggleDepth();
             if (!e.repeat && e.key.toLowerCase() === "p") setPause(!input.paused);
             if (!e.repeat && e.key.toLowerCase() === "r") resetView();
@@ -221,27 +222,30 @@ async function startOcean() {
         input.drag = null;
         canvas.classList.remove("is-grabbing", "is-water");
     }
+    function cancelGesture() {
+        endDrag();
+        input.pointers.clear();
+    }
     function beginDrag(e: PointerEvent, x: number, y: number) {
-        clearHover();
+        input.mouse = null;
+        canvas.classList.remove("is-water");
         canvas.classList.add("is-grabbing");
         if (e.button === 2 || cam.submerged || input.paused) {
-            input.drag = { kind: "orbit", x, y };
+            input.drag = { kind: "orbit" };
             return;
         }
         const pk = pickAt(x, y, world);
         if (pk.kind === "water") {
             input.drag = { kind: "water", last: pk.q, lt: performance.now(), moved: false };
             canvas.classList.replace("is-grabbing", "is-water");
-        } else input.drag = { kind: "orbit", x, y };
+        } else input.drag = { kind: "orbit" };
     }
-    function moveDrag(x: number, y: number) {
+    function moveDrag(x: number, y: number, previous: Vec2) {
         const d = input.drag;
         if (!d) return;
         if (d.kind === "orbit") {
-            cam.az -= (x - d.x) * 0.0062;
-            tilt((y - d.y) * 0.0048);
-            d.x = x;
-            d.y = y;
+            cam.az -= (x - previous[0]) * 0.0062;
+            tilt((y - previous[1]) * 0.0048);
             requestFrame();
             return;
         }
@@ -268,90 +272,72 @@ async function startOcean() {
     canvas.addEventListener("contextmenu", (e) => {
         e.preventDefault();
     });
-    const startPinch = () => {
-        const [a, b] = [...input.pointers.values()] as [Vec2, Vec2, ...Vec2[]];
-        input.pinch = {
-            d: Math.hypot(a[0] - b[0], a[1] - b[1]),
-            dist: cam.dist,
-            mx: (a[0] + b[0]) / 2,
-            my: (a[1] + b[1]) / 2,
-        };
-    };
     canvas.addEventListener("pointerdown", (e) => {
+        if (input.pointers.size >= 2 || (e.button !== 0 && e.button !== 2)) return;
         // Native pointer focus avoids promoting the first click to keyboard-visible focus.
         canvas.setPointerCapture(e.pointerId);
         const [x, y] = rel(e);
         input.pointers.set(e.pointerId, [x, y]);
-        if (input.pointers.size === 2) {
-            endDrag();
-            startPinch();
-            return;
-        }
-        if (input.pointers.size > 2) return;
-        beginDrag(e, x, y);
+        if (input.pointers.size === 2) endDrag();
+        else beginDrag(e, x, y);
     });
     canvas.addEventListener("pointermove", (e) => {
         const [x, y] = rel(e);
-        if (!input.pointers.has(e.pointerId)) {
-            if (!input.drag && !input.pinch && e.pointerType === "mouse") hover(x, y);
+        const previous = input.pointers.get(e.pointerId);
+        if (!previous) {
+            if (!input.pointers.size && !e.buttons && e.pointerType === "mouse") {
+                input.mouse = [x, y];
+                refreshHover = true;
+            }
             return;
         }
+        // Pressure-only events must not turn a tap into a zero-length stroke.
+        if (previous[0] === x && previous[1] === y) return;
+        if (input.pointers.size === 2) {
+            // Each moving finger contributes half of the midpoint displacement.
+            for (const other of input.pointers.values()) {
+                if (other === previous) continue;
+                const before = Math.max(1, Math.hypot(previous[0] - other[0], previous[1] - other[1]));
+                const after = Math.max(1, Math.hypot(x - other[0], y - other[1]));
+                cam.az -= (x - previous[0]) * 0.002;
+                tilt((y - previous[1]) * 0.0015);
+                zoom(before / after);
+            }
+        } else moveDrag(x, y, previous);
         input.pointers.set(e.pointerId, [x, y]);
-        if (input.pinch && input.pointers.size >= 2) {
-            const [a, b] = [...input.pointers.values()] as [Vec2, Vec2, ...Vec2[]];
-            const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-            cam.dist = limitDistance((input.pinch.dist * input.pinch.d) / Math.max(d, 1));
-            input.zoom = cam.dist / fitDist();
-            requestFrame();
-            const mx = (a[0] + b[0]) / 2,
-                my = (a[1] + b[1]) / 2;
-            cam.az -= (mx - input.pinch.mx) * 0.004;
-            tilt((my - input.pinch.my) * 0.003);
-            input.pinch.mx = mx;
-            input.pinch.my = my;
-            return;
-        }
-        if (input.drag) moveDrag(x, y);
     });
     const up = (e: PointerEvent) => {
-        if (!input.pointers.delete(e.pointerId)) return;
-        if (input.pinch) {
-            if (input.pointers.size < 2) input.pinch = null;
-            else startPinch();
-            return;
-        }
+        if (!input.pointers.delete(e.pointerId) || input.pointers.size) return;
         if (e.type === "pointerup" && input.drag?.kind === "water" && input.drag.last && !input.drag.moved) {
             world.water.stir(input.drag.last[0], input.drag.last[2], 1.6);
         }
         endDrag();
-        if (e.type === "pointerup" && e.pointerType === "mouse") hover(...rel(e));
+        if (e.type === "pointerup" && e.pointerType === "mouse") {
+            input.mouse = rel(e);
+            refreshHover = true;
+        }
     };
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointercancel", up);
     canvas.addEventListener("lostpointercapture", up);
     window.addEventListener("blur", () => {
-        endDrag();
-        input.pointers.clear();
-        input.pinch = null;
+        input.mouse = null;
+        cancelGesture();
     });
     canvas.addEventListener("pointerleave", (e) => {
-        if (e.pointerType === "mouse" && !input.drag) clearHover();
+        if (e.pointerType === "mouse" && !input.drag) {
+            input.mouse = null;
+            canvas.classList.remove("is-water");
+        }
     });
     canvas.addEventListener(
         "wheel",
         (e) => {
             e.preventDefault();
-            zoom(Math.exp(e.deltaY * 0.0011));
+            zoom(Math.exp(wheelDeltaPixels(e, canvas) * 0.0011));
         },
         { passive: false }
     );
-    function clearHover() {
-        canvas.classList.remove("is-water");
-    }
-    function hover(x: number, y: number) {
-        const pk = pickAt(x, y, world);
-        canvas.classList.toggle("is-water", !input.paused && pk.kind === "water");
-    }
 
     resetView();
     const observer = new ResizeObserver(requestFrame);
@@ -373,9 +359,15 @@ async function startOcean() {
             }
         }
 
-        updateCamera(canvas.clientWidth, canvas.clientHeight, input.zoom, world.water.level);
+        const { clientWidth, clientHeight } = canvas;
+        if (clientWidth !== view.w || clientHeight !== view.h) cancelGesture();
+        updateCamera(clientWidth, clientHeight, input.zoom, world.water.level);
+        if (refreshHover && input.mouse && !input.paused && !cam.submerged) {
+            canvas.classList.toggle("is-water", pickAt(...input.mouse, world).kind === "water");
+        }
+        refreshHover = false;
         renderer.render(view);
-        if (!input.paused) requestFrame();
+        if (!input.paused) scheduleFrame();
     }
 
     // UI controls use semantic scene operations without directly changing physics objects or GPU state.

@@ -13,6 +13,16 @@ export function element<T extends Element>(selector: string, type: new () => T):
 }
 
 /**
+ * Keep wheel zoom consistent across pixel, line and page scrolling.
+ * Use a 16px line on canvases, which have no text to measure.
+ */
+export function wheelDeltaPixels(event: WheelEvent, canvas: HTMLCanvasElement) {
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY * 16;
+    if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * canvas.clientHeight;
+    return event.deltaY;
+}
+
+/**
  * Picking the full 3D scene can take several milliseconds. Wait for the
  * pointer to settle and leave activation to the scene's own tap handler.
  */

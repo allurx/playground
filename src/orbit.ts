@@ -4,6 +4,7 @@
  */
 
 import { MathUtils, Vector2 } from "three";
+import { wheelDeltaPixels } from "../shared/controls.ts";
 
 // Drag along the route to bring either planet into the foreground.
 // A perpendicular drag rotates the worlds independently of the route.
@@ -90,13 +91,7 @@ export function bindOrbit(
         "wheel",
         (event) => {
             event.preventDefault();
-            const unit =
-                event.deltaMode === WheelEvent.DOM_DELTA_LINE
-                    ? 16
-                    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-                      ? canvas.clientHeight
-                      : 1;
-            scale(Math.exp(-event.deltaY * unit * 0.0015));
+            scale(Math.exp(-wheelDeltaPixels(event, canvas) * 0.0015));
         },
         { passive: false }
     );
