@@ -60,9 +60,13 @@ async function start() {
     const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 490);
     const lightPass = createLighting(renderer, camera);
     const guide = camera.clone();
-    const controls = new OrbitControls(guide, canvas);
-    // OrbitControls writes an inline "auto" when connecting to the canvas.
-    canvas.style.removeProperty("cursor");
+    const controls = new OrbitControls(guide);
+    function connectOrbit() {
+        controls.connect(canvas);
+        // OrbitControls writes an inline "auto" when reconnecting to the canvas.
+        canvas.style.removeProperty("cursor");
+    }
+    connectOrbit();
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.enablePan = false;
@@ -221,6 +225,14 @@ async function start() {
     function cancelPress() {
         press = undefined;
     }
+    function interruptGesture() {
+        cancelPress();
+        if (!active) return;
+        // A missed pointerup leaves OrbitControls tracking moves on the document.
+        // Reconnect to discard its pointers without resetting the current view.
+        connectOrbit();
+        clearInertia();
+    }
     canvas.addEventListener("pointermove", (event) => {
         if (
             press?.pointerId === event.pointerId &&
@@ -241,8 +253,12 @@ async function start() {
     });
     bindLandmarkHover(canvas, (x, y) => !flight && !!landmarkAt(x, y));
     canvas.addEventListener("pointercancel", cancelPress);
-    canvas.addEventListener("lostpointercapture", cancelPress);
-    window.addEventListener("blur", cancelPress);
+    canvas.addEventListener("lostpointercapture", (event) => {
+        // Normal release of one finger must leave the other in control.
+        if (event.buttons) interruptGesture();
+        else cancelPress();
+    });
+    window.addEventListener("blur", interruptGesture);
 
     // Damping emits changes until the camera settles, even while the world is paused.
     controls.addEventListener("change", () => {
