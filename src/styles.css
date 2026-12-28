@@ -208,10 +208,6 @@ canvas:focus-visible {
 
 body[data-trip] :is(.work, .routes, #pause) {
     opacity: 0;
-    pointer-events: none;
-}
-body[data-trip] canvas {
-    pointer-events: none;
 }
 body[data-trip]::after {
     content: "";

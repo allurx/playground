@@ -40,6 +40,18 @@ export function bindLandmarkHover(canvas: HTMLCanvasElement, hitTest: (x: number
     window.addEventListener("blur", clear);
 }
 
+// Allow keyboard activation and primary clicks. Leave modified clicks to the browser.
+export function isPlainActivation(event: MouseEvent) {
+    return (
+        !event.defaultPrevented &&
+        event.button === 0 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey
+    );
+}
+
 /**
  * A previous gallery entry can restore its live scene from the back/forward cache.
  * Keep normal links for direct visits, standalone files and other navigation histories.
@@ -47,19 +59,14 @@ export function bindLandmarkHover(canvas: HTMLCanvasElement, hitTest: (x: number
 export function connectReturnLink() {
     const link = element("#playgroundLink", HTMLAnchorElement);
     link.addEventListener("click", (event) => {
-        if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.shiftKey ||
-            event.altKey
-        )
-            return;
-        if (!("navigation" in window)) return;
+        if (!isPlainActivation(event) || !("navigation" in window)) return;
         const navigation = window.navigation;
         const current = navigation.currentEntry;
-        if (!current || current.index < 1 || navigation.entries()[current.index - 1]?.url !== link.href) return;
+        if (!current || current.index < 1) return;
+        // Following the gallery's skip link adds #main to the same page.
+        const previous = navigation.entries()[current.index - 1]?.url;
+        if (previous?.split("#", 1)[0] !== link.href) return;
+
         event.preventDefault();
         history.back();
     });

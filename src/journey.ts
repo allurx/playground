@@ -4,6 +4,7 @@
  */
 
 import { MathUtils, type OrthographicCamera } from "three";
+import { isPlainActivation } from "../shared/controls.ts";
 import type { Landmark } from "./landmarks.ts";
 
 /**
@@ -19,6 +20,7 @@ export function createJourney(
 ) {
     interface Trip {
         place: Landmark;
+        source: Element | null;
         elapsed: number;
         unlock?: number;
     }
@@ -32,6 +34,7 @@ export function createJourney(
     }
 
     function reset() {
+        const source = trip?.source;
         window.clearTimeout(trip?.unlock);
         trip = undefined;
         pullback?.cancel();
@@ -41,10 +44,15 @@ export function createJourney(
         centerCamera();
         delete document.body.dataset["trip"];
         document.body.style.removeProperty("--veil");
+        document.body.inert = false;
+        if (source instanceof HTMLElement && source !== document.body) source.focus({ preventScroll: true });
         requestFrame();
     }
+
     function begin(place: Landmark, returning: boolean) {
-        trip = { place, elapsed: 0 };
+        trip = { place, source: document.activeElement, elapsed: 0 };
+        // Lock the fading controls and keyboard input without changing the canvas's own GPU readiness.
+        document.body.inert = true;
         document.body.dataset["trip"] = place.id;
         if (returning) {
             // Composite a single full view about the projected landmark. Replaying
@@ -73,17 +81,7 @@ export function createJourney(
     }
     for (const place of landmarks) {
         place.link.addEventListener("click", (event) => {
-            // Preserve modified clicks, keyboard activation and native links without WebGL.
-            if (
-                !animate() ||
-                event.defaultPrevented ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-            )
-                return;
+            if (!animate() || !isPlainActivation(event)) return;
             event.preventDefault();
             enter(place);
         });
