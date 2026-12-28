@@ -31,6 +31,7 @@ export function createRoutes(
     const nav = document.createElement("nav");
     nav.className = "routes";
     nav.setAttribute("aria-label", "飞往附近浮岛");
+    nav.hidden = true;
     atlas.after(nav);
     const chart = element("#atlas .destinations", HTMLDivElement);
     const routes = islands.map((sight) => {
@@ -67,26 +68,28 @@ export function createRoutes(
     function resize(w: number, h: number) {
         width = w;
         height = h;
-        selected = undefined;
+        // Layout can change which islands are nearest without changing the current pin.
+        nearby = [];
     }
     function update(current: Sight | undefined) {
         if (selected !== current) {
             selected = current;
-            if (current) {
-                const distance = ({ sight }: (typeof routes)[number]) => sight.center.distanceToSquared(current.center);
-                nearby = routes
-                    .filter(({ sight }) => sight.island !== current.island)
-                    .sort((a, b) => distance(a) - distance(b))
-                    .slice(0, 2);
-            }
+            nav.hidden = !current;
+            nearby = [];
             for (const route of routes) {
-                route.button.hidden = !nearby.includes(route);
                 if (current?.island === route.sight.island) route.pin.setAttribute("aria-current", "location");
                 else route.pin.removeAttribute("aria-current");
             }
         }
-        if (nav.hidden === Boolean(current)) nav.hidden = !current;
         if (!current) return;
+        if (!nearby.length) {
+            const distance = ({ sight }: (typeof routes)[number]) => sight.center.distanceToSquared(current.center);
+            nearby = routes
+                .filter(({ sight }) => sight.island !== current.island)
+                .sort((a, b) => distance(a) - distance(b))
+                .slice(0, 2);
+            for (const route of routes) route.button.hidden = !nearby.includes(route);
+        }
         let previousX = -200,
             previousY = -200;
         for (const { button, sight } of nearby) {
