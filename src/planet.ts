@@ -12,8 +12,7 @@ import { bindOrbit } from "./orbit.ts";
 import { createLabels } from "./labels.ts";
 import { createBackdrop } from "./sky.ts";
 import { createLandmarks } from "./landmarks.ts";
-import { createOcean } from "./ocean.ts";
-import { createFlight, createFlyingFish } from "./flight.ts";
+import { createFlight } from "./flight.ts";
 
 const canvas = element("#planet", HTMLCanvasElement);
 const pause = element("#pause", HTMLButtonElement);
@@ -49,53 +48,46 @@ function start(context: WebGL2RenderingContext) {
     const scene = new THREE.Scene();
     lightPlanet(scene);
     let daylight = createDaylight(renderer, camera);
-    const globe = new THREE.Group();
-    const ocean = createOcean();
-    const landmarks = createLandmarks();
+    const requestFrame = createFrameLoop(draw);
+    const worlds = createLandmarks(requestFrame);
     const flight = createFlight();
-    const fish = createFlyingFish();
-    globe.add(ocean.group, ...landmarks.map(({ model }) => model.group), fish.group);
+    const planets = worlds.places.map(({ model }) => model.group);
     const sky = createBackdrop();
-    scene.add(sky.background, globe, flight.group);
+    scene.add(sky.background, ...planets, flight.group);
 
     const pointer = new THREE.Vector2();
-    const labels = createLabels(landmarks, pause);
+    const labels = createLabels(worlds.places);
     const gaze = new THREE.Vector2();
-    const requestFrame = createFrameLoop(draw);
     let time = 0;
     let paused = reduced.matches;
     const journey = createJourney(
         canvas,
-        landmarks,
-        globe,
+        worlds.places,
         camera,
         () => !canvas.inert && !paused && !contrast.matches && !reduced.matches,
         requestFrame
     );
-    let span = 0;
-    let aspect = 1;
+    let width = 0,
+        height = 0;
 
-    // The viewport and user zoom determine the framing. A journey can
-    // animate camera.zoom independently without changing the user's view.
-    function frameGlobe() {
-        const half = (span * 0.5) / orbit.zoom;
-        if (camera.top === 1.78 + half && camera.right === half * aspect) return;
-        camera.top = 1.78 + half;
-        camera.bottom = 1.78 - half;
-        camera.left = -half * aspect;
-        camera.right = half * aspect;
+    function frameGlobe(w: number, h: number) {
+        const factor = 25 / Math.min(w, h);
+        width = w * factor;
+        height = h * factor;
+        camera.left = -width / 2;
+        camera.right = width / 2;
+        camera.top = height / 2;
+        camera.bottom = -height / 2;
         camera.updateProjectionMatrix();
         sky.resize(camera);
     }
-
     function resize() {
         const { clientWidth: width, clientHeight: height } = canvas;
         if (!width || !height) return;
         const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2400000 / (width * height)));
         renderer.setDrawingBufferSize(width, height, scale);
-        aspect = width / height;
-        span = Math.max(25.2, 26.9 / aspect, labels.resize(width, height));
-        frameGlobe();
+        labels.resize(width, height);
+        frameGlobe(width, height);
         requestFrame();
     }
 
@@ -111,24 +103,20 @@ function start(context: WebGL2RenderingContext) {
         if (!paused) time += delta;
         const t = paused ? 0 : 1 - Math.exp(-delta * 3);
         gaze.lerp(pointer, t);
-        if (!journey.active) orbit.update(time, gaze);
-        const travel = journey.update(delta, orbit.zoom);
+        worlds.frame(width, height, orbit.travel, time, orbit.rotation, gaze, orbit.zoom);
+        flight.update(time, width, height, orbit.travel);
+        sky.update(time, gaze, orbit.travel, worlds.places);
+        const travel = journey.update(delta);
         if (travel === null) return;
-        frameGlobe();
-        flight.update(time);
-        fish.update(time);
-        ocean.update(time);
-        for (const { model } of landmarks) model.update(time);
-        sky.update(time, gaze);
         try {
-            if (daylight) daylight.render(scene, sky.sun, time, travel);
+            if (daylight) daylight.render(scene, sky.sun, travel);
             else renderer.render(scene, camera);
         } catch (error) {
             console.error("Planet rendering failed", error);
             suspend();
             return;
         }
-        if (!journey.active) labels.update(globe, camera);
+        if (!journey.active) labels.update(camera);
         if (!journey.returning && (!paused || journey.active)) requestFrame();
     }
 
@@ -143,7 +131,7 @@ function start(context: WebGL2RenderingContext) {
         journey.interrupt();
     }
 
-    // Include the ocean in the hit test so it occludes landmarks on the far side.
+    // Only the two world models are destinations. The ship and its wake pass in front.
     const picker = new THREE.Raycaster();
     function landmarkAt(x: number, y: number) {
         const box = canvas.getBoundingClientRect();
@@ -151,14 +139,14 @@ function start(context: WebGL2RenderingContext) {
             new THREE.Vector2(((x - box.left) / box.width) * 2 - 1, 1 - ((y - box.top) / box.height) * 2),
             camera
         );
-        const hit = picker.intersectObjects(globe.children, true)[0];
+        const hit = picker.intersectObjects(planets, true)[0];
         if (!hit) return;
         let root: THREE.Object3D = hit.object;
-        while (root.parent && root.parent !== globe) root = root.parent;
-        return landmarks.find(({ model }) => model.group === root);
+        while (root.parent && root.parent !== scene) root = root.parent;
+        return worlds.places.find(({ model }) => model.group === root);
     }
 
-    const orbit = bindOrbit(canvas, globe, pointer, requestFrame, (x, y) => {
+    const orbit = bindOrbit(canvas, pointer, requestFrame, (x, y) => {
         const place = landmarkAt(x, y);
         if (place) journey.enter(place);
     });

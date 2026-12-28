@@ -3,37 +3,32 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { MathUtils, Quaternion, Vector2, Vector3, type Group } from "three";
+import { MathUtils, Vector2 } from "three";
 
-/**
- * Apply each step around an axis in the screen plane. Input stays aligned
- * with the pointer even after rolling the globe over either pole.
- */
+// Drag along the route to bring either planet into the foreground.
+// A perpendicular drag rotates the worlds independently of the route.
 export function bindOrbit(
     canvas: HTMLCanvasElement,
-    globe: Group,
     pointer: Vector2,
     requestFrame: () => void,
     select: (x: number, y: number) => void
 ) {
-    const axis = new Vector3();
-    const step = new Quaternion();
+    let travel = 0;
+    const rotation = new Vector2();
     const pointers = new Map<number, Vector2>();
     let moved = false;
-    let manual = false;
     let zoom = 1;
 
     function turn(dx: number, dy: number) {
-        const distance = Math.hypot(dx, dy);
-        if (!distance) return;
-        manual = true;
-        axis.set(dy / distance, dx / distance, 0);
-        globe.quaternion.premultiply(step.setFromAxisAngle(axis, distance)).normalize();
+        const portrait = canvas.clientHeight > canvas.clientWidth;
+        travel = MathUtils.clamp(travel + (portrait ? dy : -dx) * 0.63, 0, 1);
+        rotation.x += dx * 0.82;
+        rotation.y = MathUtils.clamp(rotation.y + dy * 0.63, -1.26, 1.26);
         requestFrame();
     }
 
     function scale(factor: number) {
-        zoom = MathUtils.clamp(zoom * factor, 0.7, 1.8);
+        zoom = MathUtils.clamp(zoom * factor, 0.71, 1.56);
         requestFrame();
     }
 
@@ -73,7 +68,7 @@ export function bindOrbit(
         moved = true;
         point.set(event.clientX, event.clientY);
         canvas.classList.add("dragging");
-        const sensitivity = 4.2 / (Math.min(canvas.clientWidth, canvas.clientHeight) * zoom);
+        const sensitivity = 3.42 / (Math.min(canvas.clientWidth, canvas.clientHeight) * zoom);
         turn(dx * sensitivity, dy * sensitivity);
     });
     function end(event: PointerEvent) {
@@ -107,15 +102,20 @@ export function bindOrbit(
     );
     canvas.addEventListener("keydown", (event) => {
         if (event.metaKey || event.altKey || event.ctrlKey) return;
-        if (event.key === "ArrowLeft") turn(-0.13, 0);
-        else if (event.key === "ArrowRight") turn(0.13, 0);
-        else if (event.key === "ArrowUp") turn(0, -0.13);
-        else if (event.key === "ArrowDown") turn(0, 0.13);
-        else if (event.key === "+" || event.key === "=") scale(1.15);
+        if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+            travel = Math.min(1, travel + 0.2);
+            rotation.x -= 0.16;
+            requestFrame();
+        } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+            travel = Math.max(0, travel - 0.2);
+            rotation.x += 0.16;
+            requestFrame();
+        } else if (event.key === "+" || event.key === "=") scale(1.15);
         else if (event.key === "-") scale(1 / 1.15);
         else if (event.key === "Home") {
             release();
-            manual = false;
+            travel = 0;
+            rotation.set(0, 0);
             zoom = 1;
             pointer.set(0, 0);
             requestFrame();
@@ -123,17 +123,12 @@ export function bindOrbit(
         event.preventDefault();
     });
 
-    function update(time: number, gaze: Vector2) {
-        if (!manual && !pointers.size)
-            globe.rotation.set(
-                gaze.y * 0.025,
-                0.17 * Math.sin(0.17 * time) + gaze.x * 0.04,
-                0.012 * Math.sin(0.35 * time)
-            );
-    }
     return {
-        update,
+        rotation,
         release,
+        get travel() {
+            return travel;
+        },
         get zoom() {
             return zoom;
         },

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { MathUtils, Quaternion, Vector3, type Group, type OrthographicCamera } from "three";
+import { MathUtils, type OrthographicCamera } from "three";
 import type { Landmark } from "./landmarks.ts";
 
 /**
@@ -13,17 +13,12 @@ import type { Landmark } from "./landmarks.ts";
 export function createJourney(
     canvas: HTMLCanvasElement,
     landmarks: readonly Landmark[],
-    globe: Group,
     camera: OrthographicCamera,
     animate: () => boolean,
     requestFrame: () => void
 ) {
     interface Trip {
         place: Landmark;
-        origin: Quaternion;
-        upright: Quaternion;
-        turnTime: number;
-        focus: Vector3;
         elapsed: number;
         unlock?: number;
     }
@@ -38,7 +33,6 @@ export function createJourney(
 
     function reset() {
         window.clearTimeout(trip?.unlock);
-        if (trip) globe.quaternion.copy(trip.origin);
         trip = undefined;
         pullback?.cancel();
         pullback = undefined;
@@ -50,22 +44,15 @@ export function createJourney(
         requestFrame();
     }
     function begin(place: Landmark, returning: boolean) {
-        // Restore the upright composition, turning far-side destinations into view.
-        const origin = globe.quaternion.clone();
-        const bearing = Math.atan2(place.focus.x, place.focus.z);
-        const yaw = MathUtils.clamp(bearing, -0.6, 0.6) - bearing;
-        const upright = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
-        const turnTime = origin.angleTo(upright) * 0.26;
-        const focus = place.focus.clone().applyQuaternion(returning ? origin : upright);
-        trip = { place, origin, upright, turnTime, focus, elapsed: 0 };
+        trip = { place, elapsed: 0 };
         document.body.dataset["trip"] = place.id;
         if (returning) {
             // Composite a single full view about the projected landmark. Replaying
             // the water, shadows and lens passes every frame stalls on GPU recovery.
             centerCamera();
             camera.updateMatrixWorld();
-            const zoom = focus.z < 0 ? 1.25 : 2.47;
-            const point = focus.project(camera);
+            const zoom = 2.47;
+            const point = place.model.group.position.clone().project(camera);
             // Center the chosen landmark at full zoom without uncovering a canvas edge.
             const origin = (v: number) => `${MathUtils.clamp(50 + (50 * v * zoom) / (zoom - 1), 0, 100)}%`;
             canvas.style.transformOrigin = origin(point.x) + " " + origin(-point.y);
@@ -124,20 +111,19 @@ export function createJourney(
         if (pullback) reset();
         else depart();
     }
-    function update(delta: number, zoom: number) {
+    function update(delta: number) {
         if (!trip || pullback) return 0;
         if (trip.unlock !== undefined) return null;
-        const { place, focus, origin, upright, turnTime } = trip;
+        const { place } = trip;
+        const focus = place.model.group.position;
         trip.elapsed += delta;
-        const turn = turnTime ? MathUtils.smootherstep(trip.elapsed, 0, turnTime) : 1;
-        globe.quaternion.slerpQuaternions(origin, upright, turn);
-        const t = MathUtils.clamp((trip.elapsed - turnTime * 0.8) / 0.75, 0, 1);
+        const t = Math.min(1, trip.elapsed / 0.97);
         const amount = MathUtils.smootherstep(t, 0, 1);
         const wave = place.effect === "wave";
         const arc = Math.sin(amount * Math.PI);
-        camera.zoom = Math.pow((wave ? 3.25 : 2.95) / zoom, amount);
+        camera.zoom = Math.pow(29 / place.radius, amount);
         camera.position.x = focus.x * amount + arc * (wave ? 0.43 : -0.56);
-        camera.position.y = (focus.y - (camera.top + camera.bottom) * 0.5) * amount + arc * (wave ? -0.48 : 0.43);
+        camera.position.y = focus.y * amount + arc * (wave ? -0.48 : 0.43);
         camera.updateProjectionMatrix();
         document.body.style.setProperty("--veil", String(MathUtils.smoothstep(t, 0.58, 0.97)));
         if (t === 1) {

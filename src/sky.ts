@@ -4,17 +4,26 @@
  */
 
 import * as THREE from "three";
+import type { Landmark } from "./landmarks.ts";
 
 export function createBackdrop() {
     const sun = new THREE.Vector2();
     const extent = new THREE.Vector2();
-    const pointer = new THREE.Vector2();
+    const gaze = new THREE.Vector2();
+    const halos = { bay: new THREE.Vector3(), island: new THREE.Vector3() };
     const clock = new THREE.Uniform(0);
+    const route = new THREE.Uniform(0);
     const material = new THREE.ShaderMaterial({
-        uniforms: { sun: { value: sun }, extent: { value: extent }, pointer: { value: pointer }, clock },
-        depthTest: false,
+        uniforms: {
+            sun: { value: sun },
+            extent: { value: extent },
+            pointer: { value: gaze },
+            water: { value: halos.bay },
+            island: { value: halos.island },
+            clock,
+            route,
+        },
         depthWrite: false,
-        toneMapped: false,
         vertexShader: `
             varying vec2 screen;
             void main(){
@@ -25,7 +34,9 @@ export function createBackdrop() {
         fragmentShader: `
             varying vec2 screen;
             uniform vec2 sun,extent,pointer;
-            uniform float clock;
+            uniform float clock,route;
+            uniform vec3 water,island;
+
             vec3 seed(vec2 p){
                 vec3 a=fract(p.xyx*vec3(.1031,.11369,.13787));
                 a+=dot(a,a.yzx+19.19);
@@ -50,29 +61,42 @@ export function createBackdrop() {
                 return field;
             }
 
-            vec3 stars(vec2 p,float density,float scale) {
-                vec2 cell=p*density;
-                vec3 r=seed(floor(cell));
-                vec2 d=fract(cell)-.69*r.xy-.155;
-                float pulse=.79+.21*cos(clock*(.52+r.x)+r.y*31.);
-                vec3 hue=mix(vec3(.49,.79,1.),vec3(1.,.644,.246),r.y);
-                float radius=(.022+.054*pow(r.z,9.))*scale;
-                float dist=length(d)/radius;
-                float core=exp(-dist*dist*3.);
-                float rays=exp(-min(abs(d.x),abs(d.y))*122.-dist*.69)*smoothstep(.974,.998,r.z);
-                return (hue*(.46*exp(-dist*.94)+1.2*rays)+core)*pulse*smoothstep(.66,1.,r.z);
+            // Account for a pixel's angular coverage to keep the weakest
+            // stars from blinking as the camera crosses a cell boundary.
+            vec3 stars(vec2 p,float density,float scale,float cutoff){
+                vec2 g=p*density;
+                vec3 s=seed(floor(g));
+                vec2 delta=fract(g)-s.xy*.594-.203;
+                float pixel=max(fwidth(g.x),.0002);
+                float luminosity=smoothstep(cutoff,1.,s.z);
+                float size=scale*(.012+.022*luminosity*luminosity);
+                float width=sqrt(size*size+.387*pixel*pixel);
+                float d=length(delta);
+                float twinkle=.864+.136*cos(clock*(.41+.71*s.x)+s.y*34.);
+                vec3 tint=mix(vec3(.44,.722,1.28),vec3(1.23,.702,.38),s.x);
+                float core=exp(-dot(delta,delta)/(width*width))*size*size/(width*width);
+                float halo=exp(-d/(width*2.113))*luminosity;
+                float spike=exp(-min(abs(delta.x),abs(delta.y))*128.-d*14.);
+                spike*=smoothstep(.957,1.,s.z)*(1.-smoothstep(.11,.2,d));
+                return (core*(.82+1.64*tint)+tint*(.122*halo+1.45*spike))*luminosity*twinkle;
             }
 
-            void main(){
-                vec2 p=(screen-.5)*extent+vec2(0.,1.78);
-                float radius=length(p);
-                vec2 bent=p*(1.-21./(dot(p,p)+10.));
-                vec2 q=mat2(.904,-.427,.427,.904)*(bent+pointer*.2);
+            void main() {
+                vec2 p=(screen-.5)*extent;
+                vec2 travel=normalize(extent)*route;
+                vec2 distant=p+travel*1.062+pointer*.067;
+
+                // Let a warm cloud bank rise from the lower left. The knots of
+                // the far veil and its brighter threads move at different depths.
+                vec2 layer=p+vec2(0.,1.78)+travel*2.64+pointer*.16;
+                vec2 bent=layer*(1.-21./(dot(layer,layer)+10.));
+                vec2 q=mat2(.904,-.427,.427,.904)*bent;
                 float t=clock*.008;
                 float folds=mist(q*.166+vec2(-t,.7));
                 vec2 cloud=q*vec2(.085,.192)+vec2(t,folds*.86);
                 float veil=mist(cloud);
-                float filaments=mist(cloud*3.04+vec2(veil,folds));
+                vec2 grains=cloud*3.04+vec2(veil,folds)+travel*.37+pointer*.067;
+                float filaments=mist(grains);
                 float nebula=veil*.69+filaments*.31;
                 float arc=q.y-.02*q.x*q.x+1.8-3.35*(folds-.5);
                 float band=exp(-abs(arc)*.383);
@@ -81,108 +105,63 @@ export function createBackdrop() {
                 light+=vec3(.12,.019,.193)*pow(smoothstep(.3,.78,folds),2.);
                 light+=vec3(.02,.204,.435)*band*veil;
                 light+=vec3(.74,.137,.195)*pool;
-                float streak=pow(band,2.)*smoothstep(.43,.63,nebula);
+                float streak=band*band*smoothstep(.43,.63,nebula);
                 light+=vec3(1.07,.494,.173)*streak;
-                // Curl thin strands of light around the planet instead of a flat haze.
-                float glow=exp(-.64*abs(radius-9.92));
-                light+=mix(vec3(.01,.482,.47),vec3(1.01,.32,.079),smoothstep(-5.,7.,p.y))*glow*.73;
                 float filament=.33*sin(arc*4.+11.*filaments+clock*.24)+.67*sin(arc*1.5+4.*folds);
                 light+=vec3(.95,.267,.19)*pow(.5+.5*filament,8.)*band;
                 float margin=smoothstep(.62,1.,abs(screen.x-.5)*2.);
-                light*=1.-.69*margin;
-                vec2 delta=(screen-sun)*extent;
-                light+=vec3(3.3,1.62,.5)*exp(-.73*length(delta));
-                light+=stars(bent+pointer*.072,3.1,1.)*.43;
-                light+=stars(bent*1.19+pointer*.210+5.,.92,.8)*1.45;
-                light+=stars(p+pointer*.44+vec2(-t,t*.45),.39,.56)*1.8;
-                light+=.001*(fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)))-.5);
-                gl_FragColor=vec4(light,1.);
-                #include <colorspace_fragment>
-            }`,
-    });
-    const background = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
-    background.renderOrder = -100;
-    background.frustumCulled = false;
-    function resize(camera: THREE.OrthographicCamera) {
-        extent.set(camera.right - camera.left, camera.top - camera.bottom);
-        sun.set(0.5 + 7.6 / extent.x, (9.36 - camera.bottom) / extent.y);
-    }
-    function update(time: number, gaze: THREE.Vector2) {
-        clock.value = time;
-        pointer.copy(gaze);
-    }
-    return { background, resize, update, sun };
-}
+                light*=1.-.59*margin;
 
-/**
- * Refract the live scene inside each floating droplet. The high-curvature rim
- * reflects the bright surroundings instead of the inverted image at the centre.
- */
-export function createDroplets(image: THREE.Texture) {
-    const shapes = new THREE.InstancedBufferGeometry();
-    const plane = new THREE.PlaneGeometry(2, 2);
-    shapes.attributes = plane.attributes;
-    shapes.index = plane.index;
-    const drops = [
-        // Angular position, orbit radius, droplet radius and angular velocity.
-        [0.31, 13.14, 0.52, 0.032],
-        [0.236, 13.92, 0.126, 0.032],
-        [0.389, 12.7, 0.18, 0.032],
-        [-0.45, 12.62, 0.27, -0.043],
-        [-0.48, 13.44, 0.09, -0.043],
-        [-0.92, 11.68, 0.52, 0.017],
-        [-0.83, 11.7, 0.13, 0.017],
-        [2.95, 13.06, 0.27, 0.035],
-        [2.91, 13.85, 0.11, 0.035],
-        [3.86, 12.8, 0.47, -0.022],
-        [3.94, 13.7, 0.12, -0.022],
-        [4.07, 13.41, 0.21, -0.022],
-        [1.92, 12.9, 0.18, -0.032],
-    ];
-    shapes.setAttribute("orbit", new THREE.InstancedBufferAttribute(new Float32Array(drops.flat()), 4));
-    shapes.instanceCount = drops.length;
-    const clock = new THREE.Uniform(0);
-    const material = new THREE.ShaderMaterial({
-        uniforms: { image: { value: image }, clock },
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        vertexShader: `
-            attribute vec4 orbit;
-            uniform float clock;
-            varying vec2 point,center,inverseSize;
-            void main(){
-                float a=orbit.x+clock*orbit.w;
-                vec3 pos=vec3(cos(a),sin(a)*.91,.0)*(orbit.y+.14*sin(a*6.+clock*.61));
-                vec4 clip=projectionMatrix*modelViewMatrix*vec4(pos,1.);
-                inverseSize=vec2(projectionMatrix[0].x,projectionMatrix[1].y)*.5;
-                point=position.xy;
-                center=clip.xy*.5+.5;
-                gl_Position=clip+vec4(2.*point*orbit.z*inverseSize,0.,0.);
-            }`,
-        fragmentShader: `
-            uniform sampler2D image;
-            varying vec2 point,center,inverseSize;
-            void main(){
-                float r=length(point);
-                if(r>1.)discard;
-                vec3 normal=vec3(point,sqrt(max(0.,1.-r*r)));
-                vec2 index=.5+inverseSize*(vec2(0.,-1.78)-point*14./(.42+normal.z));
-                vec3 object=texture2D(image,index).rgb;
-                vec3 ambient=texture2D(image,center).rgb;
-                vec3 light=mix(ambient,object*vec3(.74,.97,1.),.51);
-                light*=1.-.47*smoothstep(.37,.91,r);
-                light+=vec3(.24,.48,.67)*pow(r,7.);
-                float glint=max(0.,dot(normal,normalize(vec3(.43,.52,.63))));
-                light+=vec3(3.,2.6,2.)*pow(glint,98.);
-                light+=vec3(1.,.91,.6)*exp(-110.*abs(r-.932))*(1.-point.y);
-                gl_FragColor=vec4(light,1.-smoothstep(.96,1.,r));
+                // The two moving atmospheres project onto the sky outside the
+                // geometry. No light is drawn through a foreground world.
+                float tide=abs(length(p-water.xy)-water.z);
+                float dawn=abs(length(p-island.xy)-island.z*.914);
+                vec3 mistColor=mix(vec3(.01,.482,.47),vec3(.053,.211,.47),smoothstep(-4.,6.,p.y-water.y));
+                light+=mistColor*exp(-.851*tide)*.53;
+                light+=vec3(1.01,.32,.079)*exp(-.92*dawn)*.36;
+
+                // Stars cross the dark lanes at different apparent speeds.
+                light+=stars(distant,4.78,1.42,.6)*(.217+.31*band);
+                light+=stars(p+travel*2.13+pointer*.18,1.14,.92,.314)*.655;
+                light+=stars(p+travel*5.16+pointer*.37+5.37,.341,.417,.548)*1.614;
+
+                vec2 offset=(screen-sun)*extent;
+                float radius=length(offset);
+                light+=vec3(3.3,1.62,.5)*exp(-.891*radius)*.72;
+                light+=vec3(3.4,2.48,1.64)*exp(-3.08*radius);
+                light+=vec3(1.,.61,.343)*exp(-abs(offset.y)*18.-abs(offset.x)*.649)*1.116;
+                light+=vec3(7.,4.3,3.2)*exp(-22.*dot(offset,offset));
+                light+=.00052*(fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)))-.5);
+                gl_FragColor=vec4(light,1.);
                 #include <tonemapping_fragment>
                 #include <colorspace_fragment>
             }`,
     });
-    const mesh = new THREE.Mesh(shapes, material);
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
-    return { mesh, clock };
+    const background = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+    // Draw at far depth after opaque planets so their silhouettes reject
+    // the expensive cloud samples. Transparent atmospheres blend last.
+    background.renderOrder = 100;
+    background.frustumCulled = false;
+
+    function resize(camera: THREE.OrthographicCamera) {
+        extent.set(camera.right - camera.left, camera.top - camera.bottom);
+    }
+
+    function update(time: number, pointer: THREE.Vector2, travel: number, worlds: readonly Landmark[]) {
+        clock.value = time;
+        route.value = travel;
+        gaze.copy(pointer);
+        for (const world of worlds) {
+            const center = world.model.group.position;
+            halos[world.id].set(center.x, center.y, world.radius);
+        }
+
+        // Keep the light between the planets. Project the offsets into UV
+        // space only after accounting for very tall or very wide screens.
+        const landscape = THREE.MathUtils.smoothstep(extent.x / extent.y, 0.48, 1.04);
+        const x = THREE.MathUtils.lerp(-2.5, 2.12 - 4.76 * travel, landscape);
+        const y = THREE.MathUtils.lerp(3.49 - 5.56 * travel, 2.52 - 3.93 * travel, landscape);
+        sun.set(0.5 + x / extent.x, 0.5 + y / extent.y);
+    }
+    return { background, resize, update, sun };
 }

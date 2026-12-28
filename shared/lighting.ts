@@ -119,5 +119,5 @@ export function createLighting(
         screen.geometry.dispose();
         material.dispose();
     }
-    return { render, dispose, pass, image: target.texture };
+    return { render, dispose };
 }

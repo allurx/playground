@@ -5,7 +5,6 @@
 
 import * as THREE from "three";
 import { createLighting } from "../shared/lighting.ts";
-import { createDroplets } from "./sky.ts";
 import { createWake } from "./wake.ts";
 
 export function createDaylight(renderer: THREE.WebGLRenderer, camera: THREE.OrthographicCamera) {
@@ -22,7 +21,7 @@ export function createDaylight(renderer: THREE.WebGLRenderer, camera: THREE.Orth
                 float halo=exp(-length(light)*1.07);
                 base+=vec3(1.05,.68,.32)*halo;
                 // A curved wavefront crosses the lens at sea level. On the climb,
-                // the same zoom scatters sunlight from the edges towards the clock.
+                // the same zoom scatters sunlight from the edges towards the islands.
                 float t=abs(travel);
                 if(t>0.){
                     float speed=sin(t*3.14159);
@@ -47,15 +46,11 @@ export function createDaylight(renderer: THREE.WebGLRenderer, camera: THREE.Orth
 `,
     });
     if (!lighting) return null;
-    const drops = createDroplets(lighting.image);
-    lighting.pass.add(drops.mesh);
-    const render = (scene: THREE.Scene, light: THREE.Vector2, time: number, progress: number) => {
+    const render = (scene: THREE.Scene, light: THREE.Vector2, progress: number) => {
         renderer.getSize(size);
         wake.update(size.x, size.y);
         sun.value.copy(light);
         travel.value = progress;
-        drops.clock.value = time;
-        drops.mesh.visible = progress === 0;
         lighting.render(scene);
     };
     return { render, wake };

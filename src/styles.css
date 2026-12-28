@@ -129,6 +129,10 @@ canvas {
 }
 picture img {
     object-fit: cover;
+    object-position: 50% 65%;
+    @media (aspect-ratio < 1.34) {
+        object-position: 8% 62%;
+    }
 }
 canvas {
     display: block;
@@ -165,12 +169,12 @@ canvas:focus-visible {
     box-shadow: inset 0 1px #fff4c1ab;
 }
 .bay {
-    left: max(var(--edge), calc(50% - 76dvh), env(safe-area-inset-left));
-    top: 70.5%;
+    left: max(8.4vw, calc(50% - 70dvh), env(safe-area-inset-left));
+    top: max(9%, env(safe-area-inset-top));
 }
-.castle {
-    right: max(4vw, calc(50% - 76dvh), env(safe-area-inset-right));
-    top: 15%;
+.island {
+    right: max(8.4vw, calc(50% - 70dvh), env(safe-area-inset-right));
+    bottom: max(10%, env(safe-area-inset-bottom));
 }
 .routes {
     position: absolute;
@@ -251,46 +255,45 @@ body[data-trip].returning::after {
         transition: background 160ms;
     }
 }
-@media (aspect-ratio < 1.4), (height < 460px) and (aspect-ratio < 1.7) {
-    .routes {
-        --stacked: 1;
-    }
+@media (aspect-ratio < 0.63) {
     .work {
-        font-size: clamp(19px, 3.2vw, 36px);
+        font-size: clamp(19px, 4.6vw, 35px);
     }
-    .castle {
-        top: max(2.4dvh, 50dvh - 53vw - 56px, env(safe-area-inset-top));
-        right: max(7%, 80px + env(safe-area-inset-right));
+    .island {
+        top: max(min(5.5%, 23dvh - 30vw), env(safe-area-inset-top));
+        bottom: auto;
+        right: max(21%, 74px + env(safe-area-inset-right));
     }
     .bay {
         top: auto;
-        bottom: max(2.4dvh, 50dvh - 53vw - 56px, env(safe-area-inset-bottom));
-        left: max(7%, env(safe-area-inset-left));
+        bottom: max(min(7%, 23dvh - 30vw), env(safe-area-inset-bottom));
+        left: 14%;
     }
 }
-@media (aspect-ratio < .8) and (min-height: 530px) {
+@media (0.63 <= aspect-ratio < 1.45) {
     .work {
-        font-size: clamp(23px, 5.8vw, 36px);
-    }
-    .castle {
-        top: max(74px, 50dvh - 53vw - 56px);
-        right: 7%;
+        font-size: clamp(19px, 3.3vw, 38px);
     }
     .bay {
-        bottom: max(6%, 50dvh - 53vw - 56px, env(safe-area-inset-bottom));
+        left: max(5vw, env(safe-area-inset-left));
+        top: 8%;
+    }
+    .island {
+        right: max(5vw, env(safe-area-inset-right));
+        bottom: 8%;
     }
 }
 @media (max-width: 520px), (max-height: 450px) {
     #pause {
         top: max(8px, env(safe-area-inset-top));
     }
-}
-@media (max-height: 460px) and (aspect-ratio >= 1.7) {
     .work {
-        font-size: clamp(17px, 3.5vw, 22px);
+        font-size: clamp(18px, 5.6vw, 26px);
     }
-    .castle {
-        top: 19%;
+}
+@media (max-height: 460px) and (aspect-ratio>=1.15) {
+    .work {
+        font-size: clamp(16px, 3.1vw, 22px);
     }
 }
 @media (forced-colors: active) {

@@ -1,6 +1,6 @@
 # Allurx Playground
 
-向任意方向拖动袖珍星球，用滚轮或双指捏合调整远近。点选港湾、城堡或对应的作品名，进入两件独立的互动作品。首页只加载自己的场景，停用 JavaScript 或无法使用 WebGL 2 时仍可通过作品名进入。
+在「奇异世界」里，每件互动作品都是一颗星球。拖动星空在行星间航行，滚轮或双指捏合调整远近，点选星球或作品名进入。首页只加载自己的场景，停用 JavaScript 或无法使用 WebGL 2 时仍可通过作品名进入。
 
 在线体验：[play.allurx.io](https://play.allurx.io)。
 
@@ -9,7 +9,7 @@
 
 两件作品都需要开启硬件加速。滚轮或双指捏合可以缩放，底部按钮可以暂停和复位视角。首页和作品都遵循系统的减少动态效果偏好。
 
-画布获得焦点后，用方向键转动视角，加减键缩放。首页用 Home 键复位角度和缩放。两件作品用空格或 P 键暂停或继续，R 键复位。在水之境按 W 键拨水，D 键潜入或浮出。在浮岛之境按 M 键打开航图，数字键 1 至 6 分别前往小屋、风车、瀑布、花树石拱、松林叠瀑和风车岛。
+画布获得焦点后，用方向键航行或转动视角，加减键缩放。首页按 Home 键复位。两件作品按空格或 P 键暂停或继续，R 键复位。在水之境按 W 键拨水，D 键潜入或浮出。在浮岛之境按 M 键打开航图，数字键 1 至 6 分别前往小屋、风车、瀑布、花树石拱、松林叠瀑和风车岛。
 
 ## 本地运行
 
@@ -28,7 +28,7 @@ WebGPU 需要安全上下文。电脑上的 localhost 与其他设备上的局�
 
 ## 工程结构
 
-- [首页](index.html) 和 [404 页面](404.html) 共用 [样式](src/styles.css)。[袖珍星球](src/planet.ts) 独立渲染海洋、港湾、山城和飞船。[地标连线](src/labels.ts) 跟随三维投影，[转场](src/journey.ts) 负责推近和返回。
+- [首页](index.html) 和 [404 页面](404.html) 共用 [样式](src/styles.css)。[星际航行](src/planet.ts) 独立渲染深空、两颗行星和飞船。[地标连线](src/labels.ts) 跟随三维投影，[转场](src/journey.ts) 负责推近和返回。
 - `projects/<name>/`：独立 npm workspace，包含入口页面、`src/` 源码、Vite 配置，以及分别检查浏览器和 Node 环境的 TypeScript 配置。
 - [水之境源码](projects/tiny-bay/src/) 中的 `simulation.ts` 管理物理状态，`station.ts` 和 `reef.ts` 构建海上营地与水下生态，`renderer.ts`、`shaders.ts` 和 `landscape.ts` 负责 WebGPU 绘制，`engine.ts` 协调输入、逐帧更新与场景接口。
 - [浮岛之境源码](projects/sky-island/src/) 中的 `world.ts` 组装各岛及其近景。`navigation.ts` 管理航图和邻岛路线，`horizon.ts` 和 `atmosphere.ts` 分别绘制远岛与云海。
@@ -44,7 +44,7 @@ WebGPU 需要安全上下文。电脑上的 localhost 与其他设备上的局�
 
 1. 在 `projects/<name>/` 创建 workspace，沿用已有作品的配置结构。目录名用小写英文字母和数字，单词之间可用单个连字符分隔，以便[打包发布附件](scripts/package-release.ts)。声明自己的专用依赖，提供 `build`、`build:portable`、`type-check` 和 `dev` 命令，并在 Vite 配置中使用 `projectConfig`。
 2. 共用控件引入 `shared/controls.css`；作品自行维护场景配色与特有功能。共享 SVG 在构建时内嵌，两种交付均不依赖额外的图标请求。
-3. 运行根目录 `npm install` 更新工作区锁文件，在 `index.html` 添加作品链接与简短介绍。在[星球地标](src/landmarks.ts)中关联模型、连线端点、镜头焦点和转场效果。地标 `id` 对应链接的类名和作品页的 `data-work`，两端的转场底色见[入场样式](shared/arrival.css)。在[首页样式](src/styles.css)中安排标题，核对横竖屏下的间距和遮挡。场景修改后，从实际画布更新 `public/illustrations/` 中的封面。
+3. 运行根目录 `npm install` 更新工作区锁文件，在 `index.html` 添加作品链接与简短介绍。在[行星布局](src/landmarks.ts)中关联独立的入口模型与转场效果，并为新星球调整航线和视角。行星 `id` 对应链接的类名和作品页的 `data-work`，两端的转场底色见[入场样式](shared/arrival.css)。在[首页样式](src/styles.css)中安排标题，核对横竖屏下的间距和遮挡。场景修改后，从实际画布更新 `public/illustrations/` 中的封面。
 4. 运行 `npm run verify`，并分别验证 Web 和单文件的实际运行。根构建、类型检查与发布打包自动遍历作品，无需逐件复制 CI 或修改聚合清单。
 
 运行资源必须可内嵌，优先从源码导入或通过 CSS `url()` 引用；不要依赖单文件旁的散文件或远程运行资源。[单文件插件的限制](https://github.com/richardtallent/vite-plugin-singlefile#caveats)需要在新增作品时一并核对，返回链接仍可指向集合页。

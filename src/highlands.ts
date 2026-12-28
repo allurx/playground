@@ -4,733 +4,698 @@
  */
 
 import * as THREE from "three";
-import { createRailway } from "./railway.ts";
+import { createCloudWorld } from "./cloud-world.ts";
+import { createSettlement } from "./windward.ts";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
-const tau = Math.PI * 2;
-const stone = 0xdec296;
-const ivory = 0xffefd0;
-const slate = 0x44668c;
-const brass = 0xdf922e;
-const timber = 0x68321c;
-const shadow = 0x48332a;
-
-const tile = 0xbf4822;
-
+const { sin, cos, PI } = Math;
+const tau = 2 * PI;
 type Point = [number, number, number];
 
-// Bake the repeated surfaces once. Windows use their own light rather than the terrain illumination.
-function finish(kind: "limestone" | "slate" | "rough" | "lamp") {
+// Mineral flecks and narrow veins cross the fractured edges of each ledge.
+function minerals() {
     const size = 128;
     const bytes = new Uint8Array(size * size * 4);
     for (let i = 0; i < size * size; i++) {
         const u = (i % size) / size,
             v = Math.floor(i / size) / size;
-        const grit = (Math.imul(i ^ (i >>> 5), 2654435761) >>> 0) / 4294967296;
-        const vein =
-            Math.sin(tau * (2 * u + 3 * v) + Math.cos(tau * (3 * u - v))) + 0.54 * Math.sin(tau * (9 * u - 3 * v));
-        const p = i * 4;
-        if (kind === "lamp") {
-            const intensity = Math.exp(-7 * ((u - 0.48) ** 2 + (v - 0.58) ** 2));
-            bytes[p] = Math.min(255, 174 + intensity * 202);
-            bytes[p + 1] = Math.min(255, 52 + intensity * 216);
-            bytes[p + 2] = 14 + intensity * 117;
-        } else {
-            let level = 199 + 19 * vein + 86 * (grit - 0.5);
-            if (kind !== "rough") {
-                const row = Math.floor(10 * v);
-                const vertical = (v * 10) % 1;
-                const column = (kind === "slate" ? 27 : 12) * u + (row % 2) * 0.5;
-                const horizontal = column % 1;
-                const seam = vertical < 0.084 || horizontal < 0.058;
-                const dark = kind === "slate" ? 0.43 : 0.72;
-                level =
-                    (215 + 42 * (grit - 0.5) + 21 * Math.sin(Math.floor(column) * 61 + row * 7)) * (seam ? dark : 1);
-                if (kind === "slate") level *= 1 - 0.3 * vertical;
-            }
-            bytes.fill(Math.min(level, 255), p, p + 3);
-        }
+        const grain = (Math.imul(i ^ (i >>> 5), 2654435761) >>> 0) / 4294967296;
+        const wave = sin(tau * (u * 3 + v * 7) + 1.6 * cos(tau * (u * 2 - v)));
+        const cracks = cos(tau * (u - 11 * v) + wave * 2);
+        const p = 4 * i;
+        const level = 171 + wave * 19 + cracks * 16 + grain * 68;
+        bytes.fill(Math.min(255, level), p, p + 3);
         bytes[p + 3] = 255;
     }
     const map = new THREE.DataTexture(bytes, size, size);
-    map.generateMipmaps = true;
-    map.minFilter = THREE.LinearMipmapLinearFilter;
-    map.magFilter = THREE.LinearFilter;
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.magFilter = THREE.LinearFilter;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.generateMipmaps = true;
     map.needsUpdate = true;
-    if (kind === "lamp")
-        return new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.62, 1.3, 1.05), toneMapped: false });
-    return new THREE.MeshStandardMaterial({
-        map,
-        bumpMap: map,
-        bumpScale: kind === "rough" ? 0.078 : 0.034,
-        roughness: kind === "slate" ? 0.55 : 0.82,
-    });
+    return map;
 }
 
-function shapes() {
-    const gable = new THREE.CylinderGeometry(1, 1, 1, 3).rotateX(-Math.PI / 2);
-    gable.scale(1 / Math.sqrt(3), 2 / 3, 1).translate(0, 1 / 3, 0);
-    const rock = new THREE.IcosahedronGeometry(1, 1);
-    const vertices = rock.getAttribute("position");
-    for (let i = 0; i < vertices.count; i++) {
-        const x = vertices.getX(i),
-            y = vertices.getY(i),
-            z = vertices.getZ(i);
-        const scale = 1 + 0.085 * Math.sin(7 * x + 4 * z) + 0.068 * Math.cos(5 * y - 3 * x);
-        vertices.setXYZ(i, x * scale + y * 0.17, y * scale, z * scale);
-    }
-    rock.computeVertexNormals();
-    // Smooth the shared silhouette without subdividing thousands of flowers.
-    const leaf = new THREE.IcosahedronGeometry();
-    leaf.setAttribute("normal", leaf.getAttribute("position").clone());
+function materials() {
+    const grain = minerals();
     return {
-        rock,
-        box: new THREE.BoxGeometry(),
-        wall: new THREE.BoxGeometry(),
-        window: new THREE.BoxGeometry(),
-        dial: new THREE.CylinderGeometry(1, 1, 1, 28).rotateX(Math.PI / 2),
-        gable,
-        tower: new THREE.CylinderGeometry(1, 1, 1, 12),
-        mill: new THREE.CylinderGeometry(0.59, 1, 1, 10),
-        spire: new THREE.CylinderGeometry(0.04, 1, 1, 12),
-        pyramid: new THREE.CylinderGeometry(0.045, 1, 1, 4).rotateY(Math.PI / 4),
-        leaf,
-        tuft: new THREE.OctahedronGeometry(),
-        wheel: new THREE.CylinderGeometry(1, 1, 1, 16).rotateX(Math.PI / 2),
-        hoop: new THREE.TorusGeometry(1, 0.09, 5, 32),
+        rock: new THREE.MeshStandardMaterial({ map: grain, bumpMap: grain, bumpScale: 0.052, roughness: 0.91 }),
+        wood: new THREE.MeshStandardMaterial({
+            map: grain,
+            bumpMap: grain,
+            bumpScale: 0.035,
+            roughness: 0.84,
+            vertexColors: true,
+        }),
+        leaf: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+        petal: new THREE.MeshStandardMaterial({ roughness: 0.73, emissive: 0x882408, emissiveIntensity: 0.17 }),
+        grain,
+        dew: new THREE.MeshStandardMaterial({
+            color: 0xfee7a8,
+            emissive: 0xffb236,
+            emissiveIntensity: 0.78,
+            roughness: 0.24,
+        }),
     };
 }
+type Materials = ReturnType<typeof materials>;
 
-type Shape = keyof ReturnType<typeof shapes>;
-export type Batch = ReturnType<typeof batch>;
-
-// Store each primitive once. Moving groups have independent instance transforms.
-function batch(group: THREE.Group, geometry: ReturnType<typeof shapes>, materials: Record<Shape, THREE.Material>) {
-    const pieces = new Map<Shape, { matrix: THREE.Matrix4; color: THREE.Color }[]>();
+function instances(geometry: THREE.BufferGeometry, material: THREE.Material) {
+    const transforms: THREE.Matrix4[] = [],
+        tints: THREE.Color[] = [];
     const node = new THREE.Object3D();
-    let base = new THREE.Matrix4();
-
-    function local(origin: Point, yaw: number, draw: () => void) {
-        const previous = base;
-        base = previous.clone().multiply(new THREE.Matrix4().makeRotationY(yaw).setPosition(...origin));
-        draw();
-        base = previous;
-    }
-    function put(shape: Shape, color: THREE.ColorRepresentation, point: Point, size: Point, rx = 0, ry = 0, rz = 0) {
-        node.position.set(...point);
+    function put(color: number, at: Point, size: Point, rotation: Point = [0, 0, 0]) {
+        node.position.set(...at);
+        node.rotation.set(...rotation, "YXZ");
         node.scale.set(...size);
-        node.rotation.set(rx, ry, rz, "YXZ");
         node.updateMatrix();
-        let list = pieces.get(shape);
-        if (!list) {
-            list = [];
-            pieces.set(shape, list);
-        }
-        list.push({ matrix: node.matrix.clone().premultiply(base), color: new THREE.Color(color) });
+        transforms.push(node.matrix.clone());
+        tints.push(new THREE.Color(color));
     }
-    function box(color: number, x: number, y: number, z: number, w: number, h: number, d: number, rz = 0) {
-        put("box", color, [x, y, z], [w, h, d], 0, 0, rz);
+    function finish(parent: THREE.Group) {
+        if (!transforms.length) return;
+        const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
+        transforms.forEach((m, i) => mesh.setMatrixAt(i, m));
+        tints.forEach((t, i) => mesh.setColorAt(i, t));
+        mesh.castShadow = mesh.receiveShadow = true;
+        parent.add(mesh);
     }
-    function finish() {
-        for (const [shape, list] of pieces) {
-            const mesh = new THREE.InstancedMesh(geometry[shape], materials[shape], list.length);
-            for (const [index, item] of list.entries()) {
-                mesh.setMatrixAt(index, item.matrix);
-                mesh.setColorAt(index, item.color);
-            }
-            mesh.castShadow = mesh.receiveShadow = shape !== "window" && shape !== "dial";
-            group.add(mesh);
-        }
-        pieces.clear();
+    return { put, finish };
+}
+
+function quartz() {
+    const stone = new THREE.IcosahedronGeometry(1, 2);
+    const p = stone.getAttribute("position");
+    for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i),
+            y = p.getY(i),
+            z = p.getZ(i);
+        const r = 1 + 0.147 * sin(5.4 * x + y) * cos(4 * z) + 0.065 * sin(8 * z - 3 * x - 3 * y);
+        p.setXYZ(i, x * r + y * 0.066, THREE.MathUtils.clamp(y, -0.61, 0.52) + 0.125 * x - 0.08 * z, z * r);
     }
-    return { local, put, box, finish };
+    stone.computeVertexNormals();
+    return stone;
 }
 
-function windowPane(b: Batch, x: number, y: number, z: number, w: number, h: number) {
-    b.box(shadow, x, y, z, w + 0.075, h + 0.075, 0.055);
-    b.put("window", 0xfff8eb, [x, y, z + 0.035], [w, h, 0.034]);
-    b.box(timber, x, y, z + 0.059, 0.025, h, 0.023);
-    b.box(timber, x, y + 0.03, z + 0.059, w, 0.026, 0.023);
-    b.box(ivory, x, y - h / 2 - 0.05, z, w + 0.17, 0.08, 0.16);
-}
-
-function pitchedRoof(b: Batch, y: number, w: number, h: number, d: number, color: number) {
-    const pitch = Math.atan2(h, w * 0.5);
-    b.put("gable", stone, [0, y, 0], [w, h, d]);
-    for (const side of [-1, 1]) {
-        const span = Math.hypot(w * 0.5, h) + 0.13;
-        b.box(color, w * 0.25 * side, y + h * 0.5, 0, span, 0.09, d + 0.17, -side * pitch);
-        for (const face of [-1, 1])
-            b.box(ivory, w * 0.25 * side, y + h * 0.5, face * (d * 0.5 + 0.1), span, 0.075, 0.06, -side * pitch);
-        for (let i = 1; i < 6; i++) {
-            b.box(
-                color === slate ? 0x385675 : 0xdd6330,
-                side * ((w * 0.5 * i) / 6 + 0.02),
-                y + h * (1 - i / 6) + 0.049,
-                0,
-                0.051,
-                0.029,
-                d + 0.17,
-                -side * pitch
-            );
-        }
-    }
-    b.box(color === slate ? brass : 0xe0763a, 0, y + h + 0.045, 0, 0.095, 0.105, d + 0.21);
-}
-
-function cottage(b: Batch, x: number, y: number, z: number, angle: number, w: number) {
-    const h = w * 0.68,
-        d = w * 0.84;
-    b.local([x, y, z], angle, () => {
-        b.put("wall", 0xbca37e, [0, -0.15, 0], [w + 0.12, 0.5, d + 0.09]);
-        b.put("wall", 0xffe3b7, [0, h / 2, 0], [w, h, d]);
-        b.box(ivory, 0, h - 0.04, 0, w + 0.1, 0.1, d + 0.1);
-        pitchedRoof(b, h, w, w * 0.46, d, tile);
-        b.box(0xbb6644, -w * 0.29, h + 0.26, -0.16, 0.18, 0.67, 0.18);
-        b.box(ivory, -w * 0.29, h + 0.6, -0.16, 0.22, 0.07, 0.23);
-        b.box(timber, -0.22 * w, 0.25, d * 0.5, 0.29, 0.53, 0.06);
-        b.box(brass, -0.14 * w, 0.23, d * 0.5 + 0.04, 0.041, 0.042, 0.024);
-        b.box(0xb16932, -0.22 * w, 0.025, d * 0.5 + 0.061, 0.4, 0.072, 0.2);
-        b.box(0xb04d28, 0.21 * w, h * 0.52 - 0.23, d * 0.5 + 0.064, 0.37, 0.096, 0.17);
-        for (let k = -3; k <= 3; k++)
-            b.put(
-                "leaf",
-                k % 3 === 0 ? 0xff8551 : 0x638922,
-                [0.21 * w + k * 0.051, h * 0.52 - 0.159, d * 0.5 + 0.13],
-                [0.048, 0.046, 0.058]
-            );
-        for (const s of [-1, 1]) b.box(0x8e5431, 0.21 * w + s * 0.17, h * 0.52, d * 0.5 + 0.022, 0.058, 0.39, 0.08);
-        windowPane(b, 0.21 * w, h * 0.52, d * 0.5, 0.21, 0.32);
-        windowPane(b, 0, h + 0.17, d * 0.5, 0.15, 0.16);
-        for (const s of [-1, 1]) {
-            b.local([s * w * 0.5, 0, 0], (s * Math.PI) / 2, () => {
-                windowPane(b, 0, h * 0.49, 0, 0.26, 0.36);
-            });
-            b.box(timber, s * (w * 0.5 - 0.04), h * 0.5, d * 0.5, 0.048, h, 0.05);
-        }
-    });
-}
-
-function banner(b: Batch, x: number, y: number, z: number, scale: number) {
-    b.put("tower", brass, [x, y + 0.31 * scale, z], [0.017, 0.72 * scale, 0.017]);
-    for (let i = 0; i < 10; i++) {
-        const f = i * 0.1;
-        b.box(
-            0xffa20a,
-            x + scale * (0.05 + 0.76 * f),
-            y + scale * (0.46 - 0.08 * f + 0.04 * Math.sin(f * 6)),
-            z + 0.07 * Math.sin(f * 7),
-            scale * 0.086,
-            scale * (0.26 - 0.08 * f),
-            0.045
-        );
-    }
-}
-
-function castle(b: Batch) {
-    b.local([-0.33, 0.05, -0.2], 0.035, () => {
-        b.box(0x9e876b, 0, -0.15, 0, 5.14, 0.48, 2.42);
-        b.box(ivory, 0, 0.08, 0, 5.26, 0.15, 2.55);
-        b.put("wall", stone, [0, 1, 0], [4.65, 1.92, 1.83]);
-        b.box(ivory, 0, 1.93, 0, 4.82, 0.18, 2);
-        b.put("pyramid", slate, [0, 2.42, 0], [3.85, 0.87, 1.7]);
-        for (const s of [-1, 1]) {
-            for (const x of [1.15, 1.79]) windowPane(b, s * x, 1.08, 0.94, 0.28, 0.74);
-            for (const z of [-0.91, 0.98]) {
-                const back = z < 0,
-                    x = s * (back ? 1.88 : 2.21),
-                    r = back ? 0.43 : 0.37;
-                const h = back ? (s < 0 ? 3.04 : 3.22) : 1.84;
-                b.put("tower", stone, [x, h / 2, z], [r, h, r]);
-                for (const band of [0.18, h - 0.21, h - 0.07])
-                    b.put("tower", ivory, [x, band, z], [r + 0.057, 0.13, r + 0.057]);
-                b.put("tower", brass, [x, h + 0.03, z], [r + 0.12, 0.072, r + 0.12]);
-                for (let i = 0; i < 6; i++) {
-                    const a = (tau * i) / 6;
-                    b.local([x + Math.sin(a) * r, 0, z + Math.cos(a) * r], a, () => {
-                        windowPane(b, 0, h - 0.71, 0, 0.147, 0.48);
-                    });
-                }
-                b.put("spire", slate, [x, h + 0.4, z], [r + 0.2, 0.81, r + 0.2]);
-                b.put("spire", 0x385878, [x, h + 0.75, z], [r * 0.84, 0.83, r * 0.84]);
-                b.put("tower", brass, [x, h + 1.15, z], [0.044, 0.17, 0.044]);
-                if (back) banner(b, x, h + 1.22, z, 0.78);
-            }
-        }
-        b.put("wall", stone, [0, 2, 0], [1.43, 4, 1.65]);
-        for (const y of [2.12, 3.19, 3.96]) b.box(ivory, 0, y, 0, 1.62, 0.15, 1.86);
-        for (const x of [-0.34, 0.34]) windowPane(b, x, 3.58, 0.834, 0.29, 0.39);
-        for (const s of [-1, 1])
-            b.local([s * 0.73, 0, 0], (s * Math.PI) / 2, () => {
-                windowPane(b, 0, 3.55, 0, 0.46, 0.47);
-            });
-        b.put("pyramid", slate, [0, 4.68, 0], [1.49, 1.38, 1.5]);
-        b.put("pyramid", 0x385678, [0, 5.09, 0], [0.66, 0.83, 0.67]);
-        b.local([0, 4.1, 0.72], 0, () => {
-            b.box(stone, 0, 0.17, 0, 0.49, 0.48, 0.41);
-            windowPane(b, 0, 0.18, 0.21, 0.21, 0.24);
-            pitchedRoof(b, 0.42, 0.53, 0.3, 0.53, slate);
-        });
-        banner(b, 0, 5.4, 0, 0.87);
-
-        // Raised clock face, hands, and gilt minute marks.
-        b.box(0xe9c796, 0, 2.63, 1, 1.31, 1.17, 0.49);
-        b.put("dial", 0xffffff, [0, 2.68, 1.26], [0.463, 0.463, 0.063]);
-        b.put("hoop", brass, [0, 2.68, 1.29], [0.46, 0.46, 0.48]);
-        for (let i = 0; i < 12; i++) {
-            const a = (i * tau) / 12;
-            b.box(timber, 0.364 * Math.sin(a), 2.68 + 0.364 * Math.cos(a), 1.307, 0.026, 0.069, 0.021, -a);
-        }
-        b.box(shadow, -0.108, 2.745, 1.335, 0.26, 0.041, 0.021, -0.52);
-        b.box(shadow, 0.12, 2.788, 1.336, 0.33, 0.032, 0.021, 0.74);
-        b.put("wheel", brass, [0, 2.68, 1.36], [0.054, 0.054, 0.036]);
-
-        b.box(timber, 0, 0.68, 1.02, 0.86, 1.13, 0.38);
-        b.put("wheel", timber, [0, 1.21, 1.02], [0.43, 0.43, 0.38]);
-        for (let i = 0; i <= 12; i++) {
-            const a = (i * Math.PI) / 12;
-            b.box(ivory, 0.525 * Math.cos(a), 1.17 + 0.525 * Math.sin(a), 1.22, 0.17, 0.14, 0.19, a);
-        }
-        b.box(brass, 0, 0.82, 1.23, 0.024, 1.5, 0.045);
-        for (const s of [-1, 1]) {
-            b.put("window", 0xfff4cc, [s * 0.18, 1.14, 1.23], [0.17, 0.28, 0.046]);
-            b.box(0x8e512e, s * 0.202, 0.663, 1.225, 0.334, 0.273, 0.029);
-            b.put("wheel", brass, [s * 0.063, 0.882, 1.253], [0.043, 0.043, 0.07]);
-            b.box(0xb82d17, s * 0.86, 1.13, 1.16, 0.22, 1.13, 0.12);
-            b.box(0xffc74b, s * 0.86, 1.36, 1.24, 0.103, 0.103, 0.04, 0.785);
-            for (let i = 0; i < 3; i++) b.box(0xf0a02e, s * 0.86, 0.95 - i * 0.11, 1.24, 0.049, 0.083, 0.04);
-            b.box(ivory, s * 0.657, 3.52, 0.79, 0.11, 0.88, 0.17);
-            b.box(brass, s * 0.656, 3.54, 0.883, 0.032, 0.72, 0.037);
-            for (let i = 0; i < 5; i++) b.box(0x95633b, s * (1.02 + i * 0.23), 1.82, 0.94, 0.082, 0.18, 0.23);
-            b.put("tower", ivory, [s * 0.61, 0.99, 1.27], [0.116, 1.64, 0.116]);
-            for (const y of [0.27, 1.79]) b.box(stone, s * 0.61, y, 1.27, 0.34, 0.23, 0.34);
-        }
-        for (const y of [2.15, 3.25, 4.06]) b.box(brass, 0, y, 0.952, 1.74, 0.046, 0.06);
-        b.box(ivory, 0, 1.92, 1.23, 2.18, 0.16, 0.68);
-        b.box(brass, 0, 2.21, 1.52, 2.18, 0.057, 0.089);
-        for (let i = -6; i <= 6; i++) b.box(ivory, i * 0.171, 2.09, 1.52, 0.066, 0.24, 0.064);
-        for (let i = 0; i < 7; i++) b.box(ivory, 0, 0.132 - i * 0.055, 1.35 + i * 0.121, 1.65 + i * 0.051, 0.085, 0.22);
-    });
-}
-
-const grade = (x: number, z: number) =>
-    -0.031 * x * x - 2.53 * THREE.MathUtils.smoothstep(z, 0.75, 4.6) + 0.85 * THREE.MathUtils.smoothstep(-z, 0.93, 3.7);
-
-function boundary(a: number, r = 1) {
-    const radius = r * (1 + 0.021 * Math.sin(9 * a) + 0.019 * Math.cos(16 * a));
-    const edge = -0.48 + 4.48 * radius * Math.sin(a);
-    return [1.67 + 5.55 * radius * Math.cos(a), edge - 0.81 * THREE.MathUtils.smoothstep(edge, 1.95, 3.65)] as const;
-}
-
-function hills(parent: THREE.Group, b: Batch, random: () => number) {
+// A spray of pointed leaves. Light catches the fold, the margins and the
+// newest leaves at the ends of the branches.
+function frond(count: number) {
     const vertices: number[] = [],
-        indices: number[] = [],
         colors: number[] = [];
-    const rings = 25,
-        detail = 144;
-    const centre = parent.position.clone().applyQuaternion(parent.quaternion.clone().invert());
-    for (let ring = 0; ring <= rings + 7; ring++) {
-        for (let i = 0; i < detail; i++) {
-            const a = (i * tau) / detail;
-            const [x, z] = boundary(a, Math.min(ring / rings, 1));
-            const ripple = 0.063 * Math.sin(x * 5) * Math.sin(z * 3) + 0.048 * Math.cos(x + z * 3);
-            const point = new THREE.Vector3(x, grade(x, z) + ripple, z);
-            const side = (ring - rings) / 7;
-            if (side > 0) {
-                const world = point.multiply(parent.scale).add(centre);
-                const reach = world.length();
-                world.multiplyScalar(THREE.MathUtils.lerp(1, 9.3 / reach, side));
-                world.y -= 0.15 * side;
-                point.sub(centre).divide(parent.scale);
-            }
-            vertices.push(...point.toArray());
-            const color = new THREE.Color(side <= 0 ? 0x90a944 : side < 0.26 ? 0x60803f : 0x867365);
-            color.multiplyScalar(0.95 + 0.16 * Math.sin(2 * x + z) + 0.062 * random());
-            colors.push(...color.toArray());
-            if (!ring) continue;
-            const v = ring * detail + i,
-                n = ring * detail + ((i + 1) % detail);
-            indices.push(v - detail, n - detail, v, v, n - detail, n);
-            if (ring === rings) {
-                for (let j = 0; j < 4; j++) {
-                    const scale = 0.21 + random() * 0.31;
-                    b.put(
-                        "rock",
-                        new THREE.Color(0x8a8477).multiplyScalar(0.53 + random() * 0.89),
-                        [x * (1 - 0.057 * j), point.y - 0.42 - 0.36 * j, z * (1 - 0.065 * j)],
-                        [scale, scale * 1.48, scale * 0.95],
-                        random() * 1.1,
-                        random() * tau,
-                        random() - 0.5
-                    );
-                }
+    function vertex(v: THREE.Vector3, shade: number) {
+        vertices.push(...v.toArray());
+        colors.push(shade, shade * (0.83 + 0.29 * v.y), shade * 0.87);
+    }
+    for (let i = 0; i < count; i++) {
+        const a = i * 2.39996;
+        const slope = (2 * i) / count - 0.75;
+        const axis = new THREE.Vector3(cos(a), slope, sin(a)).normalize();
+        const cross = new THREE.Vector3(-sin(a), 0.54 * cos(15 * i), cos(a)).normalize();
+        for (let j = 0; j < 4; j++) {
+            const origin = axis.clone().multiplyScalar(0.07 + 0.17 * j);
+            const tip = origin
+                .clone()
+                .addScaledVector(axis, 0.33 + 0.126 * sin(16 * i + 7 * j))
+                .addScaledVector(cross, j % 2 ? 0.31 : -0.31);
+            tip.y += 0.19 * cos(13 * i + 3 * j);
+            const mid = origin.clone().lerp(tip, 0.53);
+            mid.y += 0.04;
+            for (const side of [-1, 1]) {
+                const edge = mid.clone().addScaledVector(cross, side * (0.14 + 0.05 * cos(i * 7)));
+                edge.y -= 0.09;
+                const l = 0.47 + 0.13 * j + 0.15 * slope;
+                vertex(origin, l * 0.67);
+                vertex(edge, l);
+                vertex(mid, l * 1.36);
+                vertex(mid, l * 1.36);
+                vertex(edge, l);
+                vertex(tip, l * 1.36);
             }
         }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
     geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    return geometry;
+}
+
+function terrace(
+    parent: THREE.Group,
+    m: Materials,
+    random: () => number,
+    width: number,
+    depth: number,
+    height: number,
+    spill?: number
+) {
+    const rocks = instances(quartz(), m.rock);
+    const shrubs = instances(frond(4), m.leaf);
+    const flowers = instances(new THREE.IcosahedronGeometry(), m.petal);
+    const dew = instances(new THREE.OctahedronGeometry(1), m.dew);
+    const positions: number[] = [],
+        colors: number[] = [],
+        uv: number[] = [],
+        indices: number[] = [];
+    const tint = new THREE.Color();
+    const phase = random() * tau;
+    const count = 68;
+    function rim(a: number) {
+        return 1 + 0.057 * sin(a * 5 + phase) + 0.097 * cos(3 * a + phase) + 0.04 * sin(a * 11 - phase);
+    }
+    function layer(r: number, y: number, color: number) {
+        const row = positions.length / 3;
+        for (let i = 0; i < count; i++) {
+            const a = (tau * i) / count;
+            const bevel = sin(8 * a + phase + y * 7);
+            const size = r * rim(a) * (1 + 0.052 * bevel);
+            const x = width * (cos(a) * size + 0.123 * y);
+            const z = depth * (sin(a) * size - 0.06 * y);
+            const h = -height * y * (1 + 0.11 * r * (cos(4 * a + y * 6) + 0.64 * bevel));
+            positions.push(x, h, z);
+            uv.push(x + h * 0.25, z + 0.57 * h);
+            tint.setHex(color).multiplyScalar(0.88 + 0.16 * bevel + 0.11 * random());
+            colors.push(tint.r, tint.g, tint.b);
+            if (!row) continue;
+            const j = row + i,
+                k = row + ((i + 1) % count);
+            indices.push(j - count, k - count, k, j - count, k, j);
+        }
+    }
+
+    layer(0, 0, 0xb2c84a);
+    layer(0.67, 0, 0x8fab35);
+    layer(0.962, 0, 0x87a527);
+    layer(1, 0.026, 0x66811e);
+    layer(0.99, 0.081, 0x496938);
+    layer(0.96, 0.113, 0x473439);
+    for (let i = 0; i < 4; i++) {
+        const y = 0.122 + i * 0.185;
+        layer(1.03 - y * 0.87, y, 0xb9a993);
+        layer(0.99 - y * 0.85, y + 0.07, 0x9a8274);
+        layer(0.89 - y * 0.88, y + 0.145, 0x776963);
+    }
+    layer(0.219, 0.905, 0x6a5253);
+    layer(0.101, 0.967, 0x493549);
+    layer(0, 1, 0x4e4550);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     geometry.setIndex(indices);
     geometry.computeVertexNormals();
-    const uv = [];
-    for (let i = 0; i < vertices.length; i += 3) uv.push((vertices[i] ?? 0) * 0.56, (vertices[i + 2] ?? 0) * 0.56);
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    const grassMaterial = finish("rough");
-    grassMaterial.vertexColors = true;
-    const grass = new THREE.Mesh(geometry, grassMaterial);
-    grass.castShadow = grass.receiveShadow = true;
-    parent.add(grass);
-}
+    const cliff = new THREE.Mesh(geometry, m.wood);
+    cliff.castShadow = cliff.receiveShadow = true;
+    parent.add(cliff);
 
-function plant(b: Batch, random: () => number, x: number, z: number, height: number, blossom = false) {
-    const y = grade(x, z);
-    b.put("tower", timber, [x, y + 0.31 * height, z], [0.047 * height, 0.76 * height, 0.047 * height]);
-    if (blossom) {
-        for (let i = 0; i < 19; i++) {
-            const a = i * 2.39996;
-            const dx = Math.cos(a) * height * (i < 12 ? 0.42 : 0.21),
-                dz = Math.sin(a) * height * (i < 12 ? 0.33 : 0.15);
-            const rise = height * (0.62 + random() * 0.27 + (i < 12 ? 0 : 0.16));
-            b.put(
-                "tower",
-                timber,
-                [x + dx * 0.42, y + rise - 0.21 * height, z + dz * 0.42],
-                [0.024 * height, height * 0.48, 0.024 * height],
-                0,
-                -a,
-                -0.79
+    const clusters = Math.floor(width * 15);
+    for (let i = 0; i < clusters; i++) {
+        const angle = (tau * i) / clusters;
+        const x = width * rim(angle) * cos(angle),
+            z = depth * rim(angle) * sin(angle);
+        const gap = spill !== undefined && z > 0 && Math.abs(x - spill) < 0.61;
+        for (let j = 0; j < 3; j++) {
+            const level = 0.13 + 0.15 * j + random() * 0.23;
+            const r = 0.48 * (width + depth) * (0.109 + 0.129 * random());
+            const t = (gap ? 0.88 : 1.05) - 0.85 * level;
+            rocks.put(
+                j % 2 ? 0x937466 : 0xb59a79,
+                [x * t, -height * level, z * t],
+                [r, height * (0.128 + 0.168 * random()), r * 0.61],
+                [0.24 * sin(i * 7), angle, random() * 0.54 - 0.23]
             );
-            for (let j = 0; j < 39; j++) {
-                const r = height * (0.023 + random() * 0.059);
-                b.put(
-                    "leaf",
-                    random() < 0.6 ? 0xffe6dc : random() < 0.6 ? 0xfff9e6 : 0xf79e9b,
-                    [
-                        x + dx + (random() - 0.5) * height * 0.39,
-                        y + rise + (0.5 - random()) * height * 0.22,
-                        z + dz + (random() - 0.5) * height * 0.33,
-                    ],
-                    [r, r * 0.76, r]
+        }
+        if (gap) continue;
+        if (i % 3 !== 1) {
+            const count = 5 + Math.floor(random() * 26);
+            const fall = 0.35 + 0.63 * random();
+            const side = 0.13 * cos(i * 12.2);
+            for (let j = 0; j < count; j++) {
+                const t = j / count;
+                const a = sin(i + j * 1.39);
+                const r = 0.088 + 0.147 * (1 - t);
+                const reach = 0.961 + 0.133 * sin(t * 2.26) - 0.047 * t;
+                const p: Point = [
+                    x * reach + side * t + 0.054 * a,
+                    0.057 - j * 0.086 * fall,
+                    z * (reach + 0.176 * sin(t * 3.06)) + 0.042 * cos(i * 3.2 + j),
+                ];
+                shrubs.put(
+                    j % 4 === 0 ? 0x71a833 : j % 2 === 0 ? 0x398047 : 0x185846,
+                    p,
+                    [r, r * 1.26, r],
+                    [0.16, i * 4 + j * 2.4, 0.42 * a]
                 );
+                if (j === count - 1 && i % 4 === 0) dew.put(0xffe0a5, [p[0], p[1] - 0.08, p[2]], [0.042, 0.097, 0.042]);
             }
         }
-    } else {
-        for (let i = 0; i < 7; i++) {
-            const r = height * (0.214 - 0.023 * i);
-            b.put(
-                "spire",
-                i < 3 ? 0x285d35 : i < 5 ? 0x467829 : 0x668c32,
-                [x, y + height * (0.37 + i * 0.098), z],
-                [r, height * 0.31, r]
+        const size = 0.208 + 0.266 * random();
+        for (let k = 0; k < 5; k++) {
+            const b = 0.61 + 0.38 * random();
+            shrubs.put(
+                k === 0 ? 0x216f5d : k % 2 ? 0x63922d : 0x96af28,
+                [x * b, size * 0.35, z * b],
+                [size, size * 0.87, size],
+                [0, k, random()]
+            );
+        }
+        for (let k = 0; k < 9; k++) {
+            const b = 0.72 + 0.22 * random();
+            const r = 0.021 + random() * 0.039;
+            const color = i % 3 === 0 ? 0xffb041 : i % 2 ? 0xfff6cf : 0xb2aeff;
+            flowers.put(
+                color,
+                [x * b + 0.15 * cos(8 * k), size * 0.69 + 0.082 * random(), z * b + 0.12 * sin(k * 2.4)],
+                [r, r * 0.78, r]
+            );
+        }
+    }
+    dew.finish(parent);
+    rocks.finish(parent);
+    shrubs.finish(parent);
+    flowers.finish(parent);
+}
+
+function skyGarden(parent: THREE.Group, m: Materials, random: () => number) {
+    const bark: THREE.BufferGeometry[] = [];
+    const foliage = instances(frond(7), m.leaf);
+    const brush = instances(frond(3), m.leaf);
+    const blooms = instances(new THREE.IcosahedronGeometry(), m.petal);
+    function branch(points: Point[], size: number) {
+        const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+        const tube = new THREE.TubeGeometry(curve, 8, 1, 7);
+        const p = tube.getAttribute("position"),
+            uv = tube.getAttribute("uv");
+        const tint: number[] = [];
+        for (let i = 0; i < p.count; i++) {
+            const u = uv.getX(i),
+                v = uv.getY(i);
+            const r = size * (1.05 - 0.81 * u) * (0.96 + 0.11 * sin(4 * tau * v + u * 4));
+            const q = new THREE.Vector3().fromBufferAttribute(p, i).lerp(curve.getPointAt(u), 1 - r);
+            p.setXYZ(i, q.x, q.y, q.z);
+            const grain = 0.72 + 0.23 * sin(3 * tau * v + u * 8);
+            tint.push(grain * 0.28, grain * 0.092, grain * 0.046);
+        }
+        tube.setAttribute("color", new THREE.Float32BufferAttribute(tint, 3));
+        tube.computeVertexNormals();
+        bark.push(tube);
+    }
+    function tree([x, y, z]: Point, h: number, w: number, flower = false) {
+        const bend = (random() - 0.51) * 0.32 * h;
+        const fork: Point = [x + bend, y + h * 0.44, z - 0.023 * h];
+        branch([[x, y - 0.18 * h, z], fork, [x + bend * 0.3, y + 0.92 * h, z]], 0.099 * h);
+        for (let i = 0; i < 8; i++) {
+            const a = i * 2.39996 + cos(x);
+            const rad = w * (i === 7 ? 0.09 : 0.39 + 0.27 * random());
+            const dx = x + bend + rad * cos(a),
+                dz = z + rad * sin(a) * 0.72;
+            const dy = y + h * (0.6 + 0.045 * i + 0.07 * random());
+            branch([fork, [x + bend + rad * 0.52 * cos(a), dy - h * 0.16, dz], [dx, dy, dz]], h * 0.048);
+            for (let j = 0; j < 6; j++) {
+                const phi = j * 2.39996;
+                const p: Point = [dx + 0.22 * w * cos(phi), dy + 0.13 * h * random(), dz + 0.177 * w * sin(phi)];
+                const s = (0.25 + 0.23 * random()) * w;
+                const shade = flower ? (i % 3 ? 0xc24567 : 0xe46276) : i < 3 ? 0x42682d : i < 5 ? 0x7d9834 : 0xabc337;
+                foliage.put(shade, p, [s, s * 0.68, s * 0.85], [random() * 0.46, phi, 0.16]);
+                if (!flower) continue;
+                for (let k = 0; k < 18; k++) {
+                    const r = s * (0.55 + 0.41 * random());
+                    const theta = k * 2.4;
+                    const beta = random() * 1.39 - 0.39;
+                    const width = (0.055 + 0.088 * random()) * s;
+                    const tone = k % 5 === 0 ? 0xfff8ec : k % 4 === 0 ? 0xffc6d7 : 0xff81a9;
+                    blooms.put(
+                        tone,
+                        [p[0] + cos(theta) * r, p[1] + beta * s * 0.64, p[2] + sin(theta) * r],
+                        [width, width * 0.83, width]
+                    );
+                }
+            }
+        }
+    }
+    function cypress([x, y, z]: Point, h: number) {
+        branch(
+            [
+                [x, y - 0.09, z],
+                [x, y + 0.37 * h, z + 0.02],
+                [x + 0.046, y + 0.98 * h, z],
+            ],
+            h * 0.047
+        );
+        for (let j = 0; j < 20; j++) {
+            const t = j / 20;
+            const r = h * (0.132 - 0.108 * t);
+            brush.put(
+                j < 10 ? 0x276440 : 0x69992e,
+                [x + 0.57 * r * cos(j * 2.4), y + h * (0.19 + 0.78 * t), z + 0.6 * r * sin(j * 2.4)],
+                [r, r * 1.76, r],
+                [0, j, 0.24]
+            );
+        }
+    }
+    function vine(x: number, y: number, z: number, length: number) {
+        const n = Math.ceil(length / 0.061);
+        for (let i = 0; i < n; i++) {
+            const r = 0.122 * (1 - (0.79 * i) / n);
+            const u = x + 0.043 * cos(i * 0.62) + (0.05 * sin(x * 23) * i) / n;
+            brush.put(
+                i % 2 === 0 ? 0x568827 : 0x84ac2a,
+                [u, y - 0.061 * i, z + 0.053 * sin(i)],
+                [r, r * 1.26, r],
+                [0.29, i, 0.36]
+            );
+            if (i % 5 === 1) blooms.put(0xffefc3, [u - 0.02, y - 0.061 * i, z + 0.075], [0.038, 0.028, 0.034]);
+        }
+    }
+    function drape(span: THREE.CatmullRomCurve3) {
+        const count = Math.floor(span.getLength() * 6.9);
+        for (let i = 0; i < count; i++) {
+            const p = span.getPointAt(i / count);
+            const r = 0.086 + 0.087 * (0.5 + 0.5 * sin(i * 0.46));
+            brush.put(i % 2 ? 0x73a028 : 0x539339, [p.x, p.y + 0.093, p.z - 0.24], [r * 1.23, r, r], [0, i, 0]);
+            if (i % 5 === 0) vine(p.x, p.y + 0.118, p.z - 0.187, 0.32 + 0.89 * random());
+        }
+    }
+    function finish() {
+        const trunk = new THREE.Mesh(mergeGeometries(bark), m.wood);
+        trunk.castShadow = trunk.receiveShadow = true;
+        parent.add(trunk);
+        foliage.finish(parent);
+        brush.finish(parent);
+        blooms.finish(parent);
+    }
+    // The crown turns back around the limb of the globe. Roots reach over
+    // the rock and flowering branches frame the channel below the tree.
+    function dawnTree(hue: number, rose: number) {
+        const root: Point = [-0.36, -0.27, -0.33];
+        const elbow: Point = [-0.86, 1.29, -0.43];
+        const fork: Point = [-0.36, 2.32, -0.71];
+        branch([root, elbow, fork, [-0.66, 3.12, -1.32], [0.38, 4.54, -1.81]], 0.49);
+        for (let i = 0; i < 11; i++) {
+            const a = (i * tau) / 11;
+            const radius = 1.06 + 0.69 * random();
+            branch(
+                [
+                    [-0.67, 0.71, -0.36],
+                    [0.72 * cos(a) - 0.43, 0.186, 0.46 * sin(a) - 0.37],
+                    [-0.29 + cos(a) * radius, 0.052, 0.95 * sin(a) - 0.32],
+                    [-0.12 + cos(a) * radius * 1.13, -0.22, sin(a) - 0.26],
+                ],
+                0.187
+            );
+        }
+
+        for (let i = 0; i < 18; i++) {
+            const a = i * 2.39996;
+            const reach = 2.94 - (2.42 * i) / 18;
+            const x = -0.42 + reach * cos(a);
+            const y = 2.46 + i * 0.109 + 0.228 * cos(a * 13);
+            const z = 0.56 * reach * sin(a) - 0.28 * y;
+            const start: Point = i < 5 ? elbow : i < 13 ? fork : [-0.55, 3.19, -1.33];
+            const end: Point = [x, y, z];
+            branch(
+                [start, [(x + start[0]) * 0.55, y - 0.83, z * 0.67], [x * 0.87, y - 0.53, z], end],
+                0.147 + 0.089 * random()
             );
             for (let j = 0; j < 10; j++) {
-                const a = (j * tau) / 10 + random() * 0.42;
-                b.put(
-                    "tuft",
-                    i < 4 ? 0x2e6a37 : 0x65882c,
-                    [x + Math.cos(a) * r * 0.68, y + height * (0.31 + i * 0.097), z + Math.sin(a) * r * 0.68],
-                    [r * 0.24, r * 0.57, r * 0.31],
-                    0,
-                    -a,
-                    1.08
-                );
+                const theta = 2.4 * j;
+                const r = j === 0 ? 0 : 0.36 + 0.41 * random();
+                const tip: Point = [
+                    x + r * cos(theta),
+                    y + 0.19 + 0.25 * random() - 0.23 * r,
+                    z + 0.72 * r * sin(theta),
+                ];
+                if (j % 3 === 0) branch([end, [(tip[0] + x) * 0.5, y + 0.16, tip[2]], tip], 0.061);
+                const w = 0.46 + 0.34 * random();
+                const green = i < 6 ? 0x164e48 : j % 2 === 0 ? 0x428036 : 0x699d3b;
+                foliage.put(j < 3 ? green : hue, tip, [w, w * 0.71, w * 0.87], [random() * 0.53, theta, 0.34]);
+                if (j % 3 === 1) {
+                    const n = 7 + Math.floor(random() * 13);
+                    for (let k = 0; k < n; k++) {
+                        const s = 0.156 * (1 - k / n) + 0.062;
+                        brush.put(
+                            k < n * 0.52 ? hue : rose,
+                            [tip[0] + 0.096 * cos(0.44 * k), tip[1] - 0.103 * k, tip[2] + 0.067 * sin(0.52 * k)],
+                            [s, s * 1.4, s],
+                            [0.3, k, 0.72]
+                        );
+                    }
+                }
+                for (let k = 0; k < 19; k++) {
+                    const t = k * 2.4;
+                    const slope = random() * 1.58 - 0.58;
+                    const radius = w * Math.sqrt(1 - slope * slope) * (0.72 + 0.3 * random());
+                    const size = 0.036 + 0.041 * random();
+                    blooms.put(
+                        k % 4 === 0 ? 0xffd983 : k % 3 === 0 ? rose : hue,
+                        [tip[0] + radius * cos(t), tip[1] + slope * w * 0.72, tip[2] + radius * 0.87 * sin(t)],
+                        [size, size * 0.77, size]
+                    );
+                }
             }
         }
     }
+
+    return { tree, cypress, drape, finish, dawnTree };
 }
 
-function gardens(b: Batch, random: () => number) {
-    function cluster(x: number, y: number, z: number, r: number, flower: number) {
-        b.put(
-            "leaf",
-            new THREE.Color(0x537527).multiplyScalar(0.55 + 0.7 * random()),
-            [x, y, z],
-            [r, r * 0.74, r],
-            random(),
-            random() * tau
-        );
-        for (let i = 0; i < 17; i++) {
-            const a = 2.39996 * i;
-            const v = random();
-            const d = r * Math.sqrt(1 - v * v);
-            const size = r * (0.17 + 0.27 * random());
-            const px = x + Math.cos(a) * d,
-                py = y + v * r * 0.65,
-                pz = z + Math.sin(a) * d;
-            const color = new THREE.Color(i % 2 === 0 ? 0x6d9a24 : 0x42742a).multiplyScalar(0.66 + 0.8 * random());
-            b.put("tuft", color, [px, py, pz], [size, size * 1.51, size * 0.72], random(), a, random() - 0.82);
-            if (flower && i % 3 === 0) {
-                const hue = new THREE.Color(flower).multiplyScalar(0.79 + 0.53 * random());
-                b.put("leaf", hue, [px, py + size * 0.95, pz], [0.068, 0.063, 0.061], random(), a);
-            }
-        }
-    }
-    for (let i = 0; i < 170; i++) {
-        const a = (tau * i) / 170;
-        const [x, z] = boundary(a, 0.91 + 0.09 * random());
-        const radius = 0.14 + 0.25 * random();
-        const bloom = i % 8 < 2 ? 0xffbbae : i % 17 === 0 ? 0x849df2 : i % 4 === 0 ? 0xffdd5f : 0;
-        cluster(x, grade(x, z) + 0.05, z, radius, bloom);
-        if (i % 4 === 0) {
-            const depth = random() * 1.09;
-            for (let j = 0; j < 11; j++) {
-                const h = j / 11;
-                b.put(
-                    "tuft",
-                    j % 2 ? 0x759830 : 0x38661f,
-                    [
-                        x + 0.55 * Math.cos(a) + 0.051 * Math.sin(j),
-                        grade(x, z) - 0.27 - depth * h,
-                        z + 0.54 * Math.sin(a),
-                    ],
-                    [0.083, 0.143, 0.058],
-                    0,
-                    a,
-                    0.83 * Math.sin(j * 11)
-                );
-            }
-        }
-    }
-    for (const [x, z] of [
-        [-2.5, 2.38],
-        [-1.51, 2.8],
-        [3.6, 2.04],
-        [4.56, 2.09],
-        [6.08, 1.49],
-        [1.32, 2.68],
-    ] as const) {
-        for (let i = 0; i < 11; i++) {
-            const px = x + random() * 1.45 - 0.73,
-                pz = z + random() * 0.54;
-            cluster(
-                px,
-                grade(px, pz) + 0.08,
-                pz,
-                0.11 + random() * 0.157,
-                x < 0 ? 0x8aa9ff : i % 3 ? 0xfa6f62 : 0xffbf78
-            );
-        }
-    }
+function cascade(parent: THREE.Group, clock: THREE.Uniform<number>, stops: Point[], width: number) {
+    const path = new THREE.CatmullRomCurve3(stops.map((p) => new THREE.Vector3(...p)));
+    const sheet = new THREE.PlaneGeometry(1, 1, 34, 42);
+    const p = sheet.getAttribute("position"),
+        uv = sheet.getAttribute("uv");
+    for (let i = 0; i < p.count; i++) {
+        const t = 1 - uv.getY(i),
+            u = uv.getX(i) - 0.5;
+        const v = path.getPointAt(t);
+        const spread = width * (1 - 0.22 * sin(PI * t) + 1.44 * t * t);
 
-    // The path leaves the castle steps and winds down past the flowering cherry.
-    for (let i = 0; i < 33; i++) {
-        const t = i / 32,
-            x = -0.27 + t * 3.2,
-            z = 1.96 + t * 0.87 - 0.16 * Math.sin(t * 5);
-        const y = grade(x, z);
-        b.box(i % 3 ? 0xe5c58c : 0xffdeae, x, y + 0.139, z, 0.119, 0.143, 0.67);
-        for (const s of [-1, 1])
-            if (i % 2 === 0) cluster(x, y, z + s * 0.39, 0.1 + 0.13 * random(), i % 4 === 0 ? 0xfff4d7 : 0);
+        p.setXYZ(i, v.x + spread * u, v.y, v.z + 0.078 * sin(26 * u) + 0.082 * cos(11 * u));
     }
-
-    for (const [x, z, h] of [
-        [-2.37, -2.46, 1.93],
-        [-1.52, -3.21, 2.12],
-        [-0.88, -2.49, 1.51],
-        [1.98, -2.7, 1.48],
-        [3.16, -3.29, 1.65],
-        [5.06, -2.93, 1.76],
-        [5.91, -2.61, 1.35],
-    ] as const)
-        plant(b, random, x, z, h);
-}
-
-// The stream passes under the second arch, folds over its sill, then falls back to the globe.
-function waterfall(parent: THREE.Group, b: Batch, random: () => number) {
-    const path = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(2.37, -2.12, 3.03),
-        new THREE.Vector3(2.51, -3.59, 3.83),
-        new THREE.Vector3(2.72, -4.45, 5.05),
-        new THREE.Vector3(3.11, -4.62, 5.86),
-        new THREE.Vector3(3.56, -5.08, 6.32),
-        new THREE.Vector3(3.88, -6.31, 5.71),
-        new THREE.Vector3(4.0484, -7.6671, 4.3731),
-        new THREE.Vector3(4.12, -8.15, 3.46),
-    ]);
-    const geometry = new THREE.PlaneGeometry(1, 1, 30, 48);
-    const points = geometry.getAttribute("position");
-    const uv = geometry.getAttribute("uv");
-    for (let i = 0; i < points.count; i++) {
-        const u = uv.getX(i) - 0.5,
-            t = 1 - uv.getY(i);
-        const point = path.getPoint(t);
-        const width = 0.89 + 0.27 * t + 0.14 * Math.cos(13 * t);
-        // Align the falling sheet with the sphere's tangent so the entire lip reaches the water.
-        const turn = THREE.MathUtils.smoothstep(t, 0.43, 0.855);
-        point.x += width * u * (1 - 0.21 * turn);
-        point.z += 0.085 * Math.sin(u * 18 + t * 3) - 0.84 * width * u * turn;
-        points.setXYZ(i, point.x, point.y, point.z);
-    }
-    const clock = new THREE.Uniform(0);
     const material = new THREE.ShaderMaterial({
         uniforms: { clock },
-        side: THREE.DoubleSide,
         transparent: true,
         depthWrite: false,
         forceSinglePass: true,
+        side: THREE.DoubleSide,
         vertexShader: `
-            varying vec2 coord;
+            varying vec2 fall;
+            uniform float clock;
             void main(){
-                coord=vec2(uv.x,1.-uv.y);
-                gl_Position=projectionMatrix * modelViewMatrix * vec4(position,1.);
-            }
-        `,
+                fall=vec2(uv.x,1.-uv.y);
+                vec3 v=position;
+                v.x+=.024*sin(39.*uv.y+clock*6.+14.*uv.x);
+                gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
+            }`,
         fragmentShader: `
             uniform float clock;
-            varying vec2 coord;
-            void main(){
-                float x=coord.x,t=coord.y;
-                float phase=t*27.-clock*7.;
-                float w=x+.019*sin(phase+x*25.)+.041*sin(phase*.47+x*7.)+.007*sin(phase*2.+x*68.);
-                float curtain=.5+.5*sin(26.*w+2.3*sin(w*12.)+sin(phase*.41));
-                float streak=.5+.5*sin(96.*w+phase*.28);
-                float foam=pow(.5+.5*cos(phase*1.9+4.*sin(w*13.)),4.);
-                float edge=1.-smoothstep(.32,.53,abs(x-.5)+.08*(foam-.5));
-                vec3 light=mix(vec3(.034,.31,.39),vec3(.96,1.,.94),.08+.58*curtain+.39*foam+.17*streak);
-                light = mix(light,vec3(.9,1.,1.),smoothstep(.74,.86,t));
-                gl_FragColor=vec4(light,edge*(.57+.24*streak+.14*foam));
-                #include <colorspace_fragment>
+            varying vec2 fall;
+            float wave(vec2 p){
+                vec2 g=floor(p),f=smoothstep(0.,1.,fract(p));
+                vec4 n=fract(sin(dot(g,vec2(1.,73.))+vec4(0.,1.,73.,74.))*23663.);
+                return mix(mix(n.x,n.y,f.x),mix(n.z,n.w,f.x),f.y);
             }
-        `,
+            void main(){
+                float t=fall.y, phase=sqrt(.042+t)-clock*.67;
+                float w=fall.x+.054*(wave(vec2(fall.x*11.,phase*16.))-.5);
+                float bead=wave(vec2(w*11.,phase*21.));
+                float threads=wave(vec2(w*29.+.61*bead,phase*9.7));
+                float mist=wave(vec2(w*54.,phase*62.));
+                float foam=smoothstep(.31,.86,.46*threads+.32*bead+.22*mist+.24*smoothstep(.73,.97,t));
+                vec3 c=mix(vec3(.072,.51,.81),vec3(1.,1.31,1.52),foam);
+                float alpha=(1.-smoothstep(.33,.51,abs(w-.5)))*(.79+.19*foam);
+                alpha*=1.-smoothstep(.36,.706,t+.157*(bead-.5)+.068*(mist-.5));
+                if(alpha<.01)discard;
+                gl_FragColor=vec4(c,alpha);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }`,
     });
-    parent.add(new THREE.Mesh(geometry, material));
-    const foam = new THREE.InstancedMesh(
-        new THREE.IcosahedronGeometry(0.06),
-        new THREE.MeshBasicMaterial({ color: 0xf4ffff, transparent: true, opacity: 0.82, depthWrite: false }),
-        230
+    const stream = new THREE.Mesh(sheet, material);
+    stream.renderOrder = -3;
+    parent.add(stream);
+    // The falling sheet breaks into mist before it reaches the cloud deck.
+    const spray = new THREE.Mesh(
+        new THREE.PlaneGeometry(width * 2.97, width * 2.05),
+        new THREE.ShaderMaterial({
+            uniforms: { clock },
+            transparent: true,
+            depthWrite: false,
+            vertexShader: `
+            varying vec2 q;
+            void main(){
+                q=2.*uv-1.;
+                vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
+                p.xy+=position.xy*length(modelViewMatrix[0].xyz);
+                gl_Position=projectionMatrix*p;
+            }`,
+            fragmentShader: `
+            uniform float clock;
+            varying vec2 q;
+            float noise(vec2 p) {
+                vec2 f=smoothstep(0.,1.,fract(p));
+                vec4 n=fract(sin(dot(floor(p),vec2(1.,43.))+vec4(0.,1.,43.,44.))*16531.56);
+                return mix(mix(n.x,n.y,f.x),mix(n.z,n.w,f.x),f.y);
+            }
+            void main(){
+                vec2 x=q*vec2(3.14,2.17)+vec2(.21,-.57)*clock;
+                float mass=.7*noise(x)+.3*noise(x*3.6);
+                float fog=(1.-smoothstep(.035,1.,dot(q,q)))*smoothstep(.14,.82,mass);
+                gl_FragColor=vec4(.827,.967,1.165,.31*fog);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }`,
+        })
     );
-    foam.frustumCulled = false;
-    const ring = path.getPoint(6 / 7);
-    for (let i = 0; i < 85; i++) {
-        const a = random() * tau;
-        b.put(
-            "leaf",
-            0xe4fafd,
-            [
-                ring.x + 0.45 * Math.cos(a),
-                ring.y + 0.07 * random(),
-                ring.z + 0.23 * Math.sin(a) - 0.47 * Math.cos(a) + 0.06,
-            ],
-            [0.06, 0.04, 0.05]
-        );
-    }
-    const item = new THREE.Object3D();
-    parent.add(foam);
-    return (time: number) => {
-        for (let i = 0; i < foam.count; i++) {
-            const t = (time * 0.97 + i * 0.346473) % 1;
-            const a = i * 2.39996;
-            const r = 0.4 + t * 0.61;
-            item.position.set(
-                ring.x + Math.cos(a) * r * 0.81,
-                ring.y + Math.sin(Math.PI * t) * (0.24 + 0.22 * Math.sin(i)),
-                ring.z + Math.sin(a) * r * 0.48 - 0.84 * r * Math.cos(a) + 0.07
-            );
-            item.scale.setScalar(0.16 + 0.7 * Math.sin(Math.PI * t));
-            item.updateMatrix();
-            foam.setMatrixAt(i, item.matrix);
-        }
-        foam.instanceMatrix.needsUpdate = true;
-        clock.value = time;
+    spray.position.copy(path.getPointAt(0.562));
+    spray.renderOrder = -2;
+    spray.raycast = () => {
+        /* The vapour is not a solid surface. */
     };
+    parent.add(spray);
 }
 
-export function createHighlands() {
+// Each oasis occupies a small arc in longitude. The shelf leans outward
+// as it descends, leaving air between the pendant rock and the cloud sea.
+export function createHighlands(requestFrame?: () => void) {
     const group = new THREE.Group();
-    group.position.set(3.58, 7.22, 7.54);
-    group.rotation.set(0.34, 0, -0.2, "ZXY");
-    group.scale.set(1, 1.03, 0.72);
-    const geometry = shapes();
-    const walls = finish("limestone"),
-        roof = finish("slate"),
-        lamp = finish("lamp"),
-        grit = finish("rough");
-    const matte = new THREE.MeshStandardMaterial({ roughness: 0.86 });
-    const material = {
-        rock: grit,
-        box: grit,
-        wall: walls,
-        window: lamp,
-        dial: lamp,
-        gable: walls,
-        tower: walls,
-        mill: walls,
-        spire: roof,
-        pyramid: roof,
-        leaf: grit,
-        tuft: matte,
-        wheel: matte,
-        hoop: matte,
+    const clock = new THREE.Uniform(0);
+    createCloudWorld(group, clock, requestFrame);
+    const m = materials();
+    let seed = 752033;
+    const random = () => ((seed = Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    const drifts: { root: THREE.Group; rest: number; phase: number }[] = [];
+    const animate: ((time: number) => void)[] = [];
+    function oasis(
+        angle: number,
+        y: number,
+        z: number,
+        width: number,
+        depth: number,
+        height: number,
+        slope: number,
+        tilt: number,
+        spill: number
+    ) {
+        const root = new THREE.Group();
+        root.rotation.y = angle;
+        root.position.set(z * sin(angle), y, z * cos(angle));
+        const island = new THREE.Group();
+        island.matrixAutoUpdate = false;
+        island.matrix.makeShear(tilt, 0, 0, -slope, 0, -0.32);
+        root.add(island);
+        group.add(root);
+        terrace(island, m, random, width, depth, height, spill);
+        drifts.push({ root, rest: y, phase: angle * 2.9 });
+        return { root, island, garden: skyGarden(island, m, random) };
+    }
+
+    const main = oasis(0, 4.68, 8.09, 4.52, 1.33, 3.47, 0.43, -0.062, 0.39);
+    main.garden.dawnTree(0xfb5770, 0xff9948);
+    main.garden.tree([-3.42, 0.02, -0.17], 1.27, 0.87);
+    main.garden.tree([3.34, 0.01, -0.18], 1.63, 1.05);
+    main.garden.cypress([-1.83, 0.01, 0.42], 1.07);
+    main.garden.cypress([1.52, 0.03, -0.56], 1.57);
+    const town = createSettlement(main.island, m.grain);
+    town.house([2.15, 0.02, 0.14], 0.93, 0.42, 1.12, 0x188e9c);
+    town.house([-2.26, 0.017, 0.25], 0.73, -0.16, 0.87, 0x1d758a);
+    main.garden.drape(
+        town.walk(
+            [
+                [-1.97, 0.05, 0.92],
+                [-1.53, 0.17, 1.29],
+                [-0.83, 0.04, 1.64],
+                [0.02, 0.012, 1.44],
+            ],
+            3,
+            0.37,
+            0.48
+        )
+    );
+    main.garden.finish();
+    animate.push(town.finish());
+
+    const east = oasis(0.952, -3.37, 9.12, 2.96, 1.23, 2.55, -0.27, 0.065, -0.32);
+    east.garden.tree([-0.11, 0.02, -0.09], 2.83, 1.66);
+    east.garden.tree([1.37, 0.03, 0.05], 1.69, 1.03, true);
+    const lookout = createSettlement(east.island, m.grain);
+    lookout.house([-1.22, 0.028, 0.18], 0.76, -0.54, 1.16, 0xffaf55);
+    east.garden.finish();
+    animate.push(lookout.finish());
+
+    const west = oasis(-1.09, 0.33, 9.38, 2.75, 1.16, 3.23, -0.08, -0.13, 0.23);
+    west.garden.tree([-0.57, 0.05, -0.24], 2.23, 1.77, true);
+    for (let i = 0; i < 8; i++)
+        west.garden.cypress([1.16 + 0.64 * cos(i * 2.4), 0.04, 0.64 * sin(i * 2.4)], 1.02 + 0.91 * random());
+    west.garden.finish();
+
+    const far = oasis(PI, 2.45, 9.21, 3.84, 1.18, 3.24, 0.212, 0.094, 0.07);
+    far.garden.dawnTree(0x359b78, 0xb1d658);
+    const village = createSettlement(far.island, m.grain);
+    village.house([-2.49, 0.04, 0.05], 0.88, 0.22, 1.16, 0xffa841);
+    village.house([2.52, 0.05, 0.072], 0.73, -0.63, 0.9, 0xdf6648);
+    far.garden.tree([1.47, 0.03, 0.12], 1.75, 1.18, true);
+    far.garden.finish();
+    animate.push(village.finish());
+
+    function spring(root: THREE.Group, at: Point, width: number) {
+        const pool = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 32, 13),
+            new THREE.MeshStandardMaterial({
+                color: 0x0c7485,
+                emissive: 0x05536f,
+                roughness: 0.18,
+            })
+        );
+        pool.position.set(...at);
+        pool.scale.set(width, 0.073, 0.51);
+        root.add(pool);
+    }
+    spring(main.island, [0.38, 0.068, 0.95], 0.64);
+    spring(far.island, [0.12, 0.068, 0.89], 0.54);
+    cascade(
+        main.root,
+        clock,
+        [
+            [0.39, -0.24, 1.02],
+            [0.49, -0.67, 1.78],
+            [0.41, -2.87, 2.38],
+            [0.28, -5.37, 1.81],
+            [0.27, -7.55, 0.01],
+        ],
+        0.81
+    );
+    cascade(
+        far.root,
+        clock,
+        [
+            [0.12, -0.227, 1.03],
+            [0.24, -0.83, 1.76],
+            [0.36, -2.8, 2.06],
+            [0.09, -4.71, 1.26],
+            [0.11, -6.9, -0.07],
+        ],
+        0.69
+    );
+    cascade(
+        west.root,
+        clock,
+        [
+            [0.34, -0.28, 1.03],
+            [0.31, -0.69, 1.38],
+            [0.53, -2.2, 1.36],
+            [0.43, -3.2, 0.92],
+            [0.63, -4.55, 0.16],
+        ],
+        0.36
+    );
+
+    return {
+        group,
+        update(time: number) {
+            clock.value = time;
+            for (const { root, rest, phase } of drifts) root.position.y = rest + 0.093 * sin(time * 0.76 + phase);
+            for (const tick of animate) tick(time);
+        },
     };
-    const b = batch(group, geometry, material);
-    let seed = 614;
-    function random() {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        return seed / 4294967296;
-    }
-
-    hills(group, b, random);
-    castle(b);
-    for (const [x, z, angle, w] of [
-        [-2.56, 1.86, 0.29, 1.04],
-        [-1.65, 2.44, 0.18, 1.12],
-        [3.4, 1.48, -0.26, 1.45],
-        [4.51, 1.6, -0.12, 1.28],
-        [5.98, 0.69, -0.5, 1.18],
-        [4.22, -0.44, 0.24, 1.13],
-    ] as const) {
-        cottage(b, x, grade(x, z), z, angle, w);
-    }
-    for (const [x, z, h] of [
-        [-3.63, -0.77, 2.37],
-        [-3.4, 0.34, 1.36],
-        [-3.19, -1.86, 2.4],
-        [3.25, -1.58, 1.44],
-        [5.56, -1.08, 2.05],
-        [6.32, -1.6, 1.67],
-        [6.83, -0.34, 1.57],
-    ] as const)
-        plant(b, random, x, z, h);
-    plant(b, random, -3.34, 1.15, 2.18, true);
-    plant(b, random, 1.31, 2.15, 1.19, true);
-
-    gardens(b, random);
-    const splash = waterfall(group, b, random);
-    const rotor = new THREE.Group();
-    rotor.position.set(4.73, 1.33, -0.76);
-    group.add(rotor);
-    b.put("mill", stone, [4.73, 0.14, -1.27], [0.49, 2.32, 0.49]);
-    windowPane(b, 4.73, 0.79, -0.93, 0.18, 0.32);
-    b.put("tower", timber, [4.73, 1.21, -1.27], [0.4, 0.084, 0.4]);
-    b.put("spire", tile, [4.73, 1.49, -1.27], [0.43, 0.56, 0.43]);
-    const blades = batch(rotor, geometry, material);
-    for (let i = 0; i < 4; i++) {
-        const angle = (i * tau) / 4;
-        for (const dx of [-0.105, 0.105])
-            blades.box(
-                timber,
-                dx * Math.cos(angle) - 0.6 * Math.sin(angle),
-                0.6 * Math.cos(angle) + dx * Math.sin(angle),
-                0,
-                0.043,
-                1.11,
-                0.053,
-                angle
-            );
-        for (let j = 0; j < 8; j++) {
-            const t = 0.37 + j * 0.103;
-            blades.box(0x975325, -t * Math.sin(angle), t * Math.cos(angle), 0.01, 0.24, 0.026, 0.063, angle);
-        }
-    }
-    blades.put("wheel", brass, [0, 0, 0.06], [0.13, 0.13, 0.19]);
-    blades.finish();
-    const runTrain = createRailway(group, b, (part) => batch(part, geometry, material));
-    b.finish();
-    function update(time: number) {
-        runTrain(time);
-        splash(time);
-        rotor.rotation.z = 0.73 - time * 0.42;
-    }
-    update(0);
-    return { group, update };
 }

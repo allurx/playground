@@ -61,12 +61,11 @@ function createWaves() {
     return waves;
 }
 
-// Curl the shoulder of the sphere towards the viewer, keeping the shoreline
-// and the foundations of the two islands on the original radius.
+// A cross swell lifts the illuminated rim above the spherical sea.
 function roller(angle: number, z: number) {
     const bell = (x: number) => Math.exp(-x * x);
-    const swell = 2.42 * bell((angle - 0.27) / 0.38) + 0.52 * bell((angle - 0.7) / 0.14);
-    return swell * bell((z - 3.55) / 3.1) - 1.1 * bell((angle - 1.15) / 0.43) * bell(z / 4.6);
+    const swell = 1.72 * bell((angle - 0.42) / 0.37) + 0.48 * bell((angle - 0.7) / 0.14);
+    return swell * bell((z - 3.55) / 3.1) - 0.51 * bell((angle - 1.15) / 0.43) * bell(z / 4.6);
 }
 
 function oceanGeometry() {
@@ -155,24 +154,20 @@ const fragmentShader = `
         vec2 slope = slow*.29 + swell*.54 + breakUp*.72 + ripples*.75 + (grain-.5)*.86;
         float light = .35*slow.y + .21*swell.y + breakUp.y*.25 + ripples.y*.27;
 
-        // The rising crest and the shallow channel beside the jetty transmit
-        // more light. Beyond them, long paths through the water absorb red first.
+        // Long paths through deep water absorb red first.
         vec2 q = p + slope*.35 + slow*.68;
         float pool = softSpot(q,vec2(-1.,-.5),vec2(5.4,2.4));
         float crest = softSpot(q,vec2(-10.32,2.55),vec2(.98,3.2));
         float shallows = pool + crest + softSpot(q,vec2(1.4,-6.4),vec2(3.,3.2));
         float shaft = softSpot(q,vec2(2.,-5.1),vec2(1.62,4.5));
-        float coast = softSpot(q,vec2(4.,3.6),vec2(6.,3.8))*nearSide;
-        float jetty = softSpot(q,vec2(-3.5,-4.3),vec2(4.1,.87))*nearSide;
-        float boat = softSpot(q,vec2(.13,-4.62),vec2(1.44,.47))*nearSide;
-        float shadow = 1.-(1.-getShadowMask())*(.19*coast + .57*jetty);
+        float shadow = 1.-(1.-getShadowMask())*.41;
         vec3 scatter = mix(vec3(.012,.126,.126),vec3(.012,.238,.344),top);
         scatter += vec3(.015,.265,.115)*shallows;
         scatter += vec3(.034,.113,.043)*shaft;
         scatter += vec3(.019,.13,.032)*crest;
         scatter += vec3(.034,.125,.083)*edge;
         scatter *= max(.34,1.+light*1.53+slow.x*.44);
-        scatter *= 1.-.67*jetty-.63*coast;
+
         float transmitted = max(0.,shallows*.69 + edge*.82 + .075);
         vec2 floorUV = vec2(p.x + .3*p.y,p.y) * vec2(.14,.21) + point.z*.046;
         floorUV += slope*.018;
@@ -180,7 +175,13 @@ const fragmentShader = `
         float focused = texture2D(waves,floorUV.yx*.81 + vec2(t*.018,-t*.003)).b;
         vec3 sun = mix(vec3(.29,.94,.72),vec3(1.19,1.,.21),smoothstep(2.,7.3,-p.y));
         scatter += sun * transmitted * (rays*rays*.76 + focused*focused*.52);
-        scatter *= shadow;
+        // The light crosses the shallow shelf before striking the deeper basin.
+        float sunward=smoothstep(-.82,.67,dot(face,normalize(vec3(.76,.51,.18))));
+        float shelf=softSpot(q,vec2(2.89,-4.23),vec2(4.88,4.8));
+        vec2 bed=vec2(p.x+.284*p.y,p.y+.26*point.z)+.015*slope;
+        float caustic=texture2D(waves,bed*.103+slow*.015+t*vec2(.004,-.002)).b;
+        scatter+=vec3(1.26,.76,.182)*shelf*pow(caustic,2.);
+        scatter *= shadow*mix(.45,1.16,sunward);
 
         // Reflected skylight, broken into narrow bands by the local slopes.
         float fresnel = pow(clamp(1.-depth + slope.y*.43,0.,1.),4.);
@@ -195,20 +196,6 @@ const fragmentShader = `
         float glints = smoothstep(.17,.53,slope.x + .35*breakUp.x);
         water += vec3(1.,.91,.48) * crest * (glints*glints*3.3+.12);
 
-        // Amber reflections trail the cabin lights and varnished hull.
-        vec2 reflected = p + vec2(.86,.35)*slope;
-        float lanterns = softSpot(reflected,vec2(-1.56,-5.03),vec2(.24,.87))
-                       + softSpot(reflected,vec2(-3.07,-5.23),vec2(.35,.78));
-        float amber = smoothstep(-.24,.32,breakUp.y+ripples.y+slope.x);
-        water = mix(water,vec3(.5,.145,.036), boat*(.25+.62*amber));
-        water += vec3(1.,.55,.091) * (lanterns+boat*.4) * amber*amber*2.2*nearSide;
-
-        // Concentric wavelets break up the reflections below the skiff and pier.
-        float wake = length((p-vec2(.15,-4.2))*vec2(.57,1.93)) + slope.y*.111;
-        float rings = pow(.5+.5*sin(wake*17.-t*3.1),6.);
-        water += vec3(.28,.42,.31)*rings*nearSide*exp(-wake*1.6);
-        water *= 1.-.69*nearSide*softSpot(q,vec2(.17,-4.28),vec2(1.39,.22));
-
         // Thin foam left behind by the advancing tip of the roller.
         float whiteCap = smoothstep(3.,5.,-p.x)*smoothstep(2.,3.7,p.y)*nearSide;
         float bubbles = texture2D(waves,vec2(uv.x*.36-t*.083,uv.y*.98)+slope*.04).b;
@@ -219,20 +206,10 @@ const fragmentShader = `
         float foam = exp(-.76*distanceToLip*distanceToLip);
         water = mix(water,vec3(.92,1.06,1.),whiteCap*foam*(.49+.51*froth));
         water += vec3(.76,.94,.9)*whiteCap*lace*exp(-.58*distanceToLip);
-        float strand = 1.-smoothstep(.05,.27,abs(p.y+4.89-.057*pow(abs(p.x+5.4),2.) + slope.y*.29));
-        water += vec3(.62,.83,.79) * jetty*strand * (lace+.17)*smoothstep(2.43,4.,-p.x);
 
-        // The stream below the viaduct fans out into a patch of entrained air.
-        vec2 spill = p - vec2(5.86,-1.91);
-        float radius = length(vec2(spill.x*.71,spill.y*1.54+.43*spill.x)+slope*.23);
-        float drop = exp(-radius*radius*1.9);
-        float ring = .5+.5*sin(radius*21.-t*5.7);
-        float surf = drop*(.3+.7*froth) + ring*lace*exp(-radius*1.55);
-        water = mix(water,vec3(1.,1.09,1.18),nearSide*min(1.,surf*1.3));
-        float coastLine = .84*p.x+p.y-5.21;
-        float wash = smoothstep(-2.5,-.93,p.x) * (1.-smoothstep(.54,1.6,p.x));
-        float scum = exp(-abs(coastLine+slope.y*.34)*5.3)*wash;
-        water += vec3(.37,.48,.51)*nearSide*scum*(.17+froth);
+        float rim=1.-depth;
+        float sunset=smoothstep(-.1,1.,.67*face.x+.82*face.y);
+        water+=mix(vec3(.015,.24,.47),vec3(1.46,1.08,.55),sunset)*pow(max(0.,rim),3.1);
         gl_FragColor = vec4(water,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -242,11 +219,12 @@ const fragmentShader = `
 export function createOcean() {
     const group = new THREE.Group();
     const clock = new THREE.Uniform(0);
+    const waves = createWaves();
     const material = new THREE.ShaderMaterial({
         uniforms: {
             ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights),
             clock,
-            waves: new THREE.Uniform(createWaves()),
+            waves: new THREE.Uniform(waves),
         },
         lights: true,
         vertexShader,
@@ -254,13 +232,13 @@ export function createOcean() {
     });
     const water = new THREE.Mesh(oceanGeometry(), material);
     water.receiveShadow = true;
-    const spray = createSurf(roller);
-    group.add(water, spray.group);
+    const { spray, clock: sprayTime } = createSurf(roller);
+    group.add(water, spray);
     return {
         group,
         update(time: number) {
             clock.value = time;
-            spray.update(time);
+            sprayTime.value = time;
         },
     };
 }

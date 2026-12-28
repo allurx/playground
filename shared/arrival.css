@@ -8,8 +8,8 @@
 [data-trip="bay"] {
     --arrival: radial-gradient(ellipse at 48% 38%, #fff8dc, #c9f4ee 47%, #78d3da 100%);
 }
-[data-work="castle"],
-[data-trip="castle"] {
+[data-work="island"],
+[data-trip="island"] {
     --arrival: radial-gradient(ellipse at 55% 30%, #fffaf0, #ffeac7 47%, #e8f3ff 100%);
 }
 

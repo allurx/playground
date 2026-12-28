@@ -10,9 +10,9 @@ SPDX-License-Identifier: Apache-2.0
         <meta name="theme-color" content="#21143f" />
         <meta
             name="description"
-            content="转动袖珍星球，去水之境拨水潜泳，到浮岛之境环游浮岛。探索 allurx 的交互作品集 Playground。"
+            content="沿航线穿过星海，探索奇异世界。潜入水之境，看鱼群游过海底礁石。飞进浮岛之境，穿行于云海与悬瀑之间。"
         />
-        <title>Playground · allurx</title>
+        <title>奇异世界 · Playground</title>
         <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
         <link rel="stylesheet" href="./src/styles.css" />
         <link rel="canonical" href="https://play.allurx.io/" />
@@ -21,17 +21,19 @@ SPDX-License-Identifier: Apache-2.0
     <body>
         <a class="skip-link" href="#main">跳到作品</a>
         <button type="button" id="pause" aria-label="暂停动画" aria-pressed="false" title="暂停动画"></button>
-        <main id="main" tabindex="-1" aria-label="Playground 作品集">
+        <main id="main" tabindex="-1" aria-label="奇异世界 · Playground 作品集">
             <picture aria-hidden="true">
-                <source media="(aspect-ratio < 1.06)" srcset="/illustrations/planet-portrait.webp" />
-                <source media="(aspect-ratio < 1.4)" srcset="/illustrations/planet-square.webp" />
+                <source media="(aspect-ratio < 0.63)" srcset="/illustrations/planet-portrait.webp" />
+                <source media="(aspect-ratio < 0.91)" srcset="/illustrations/planet-tablet.webp" />
+                <source media="(aspect-ratio < 1.34)" srcset="/illustrations/planet-square.webp" />
+                <source media="(aspect-ratio > 2.18)" srcset="/illustrations/planet-wide.webp" />
                 <img src="/illustrations/planet.webp" alt="" fetchpriority="high" />
             </picture>
             <canvas
                 id="planet"
                 tabindex="0"
                 inert
-                aria-label="袖珍星球，拖动或用方向键自由旋转，滚轮、双指捏合或加减键缩放，Home 键复位"
+                aria-label="星际航行，拖动或用方向键在两颗星球之间航行，滚轮、双指捏合或加减键缩放，Home 键复位"
                 aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - Home"
             ></canvas>
             <svg class="routes" aria-hidden="true"></svg>
@@ -39,10 +41,10 @@ SPDX-License-Identifier: Apache-2.0
                 水之境<span class="arrow" aria-hidden="true"></span>
             </a>
             <p id="bay-description" hidden>在星环下拨动海水，潜入水下探索礁石和海藻林。</p>
-            <a class="work castle" href="./sky-island/" aria-describedby="castle-description">
+            <a class="work island" href="./sky-island/" aria-describedby="island-description">
                 浮岛之境<span class="arrow" aria-hidden="true"></span>
             </a>
-            <p id="castle-description" hidden>点选云海中的岛屿，在风车、花树和悬瀑之间穿行。</p>
+            <p id="island-description" hidden>点选云海中的岛屿，在风车、花树和悬瀑之间穿行。</p>
         </main>
     </body>
 </html>
