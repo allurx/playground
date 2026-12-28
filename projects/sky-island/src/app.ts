@@ -364,7 +364,7 @@ async function start() {
     }
     element("#reset", HTMLButtonElement).addEventListener("click", restoreView);
 
-    canvas.addEventListener("keydown", (event) => {
+    function handleKey(event: KeyboardEvent) {
         if (!active || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
 
         const key = event.key.toLowerCase();
@@ -399,7 +399,9 @@ async function start() {
             guide.position.copy(controls.target).add(offset.setFromSpherical(spherical));
             controls.update(0);
         }
-    });
+    }
+    canvas.addEventListener("keydown", handleKey);
+    atlas.addEventListener("keydown", handleKey);
 
     reducedMotion.addEventListener("change", (event) => {
         if (event.matches) {
