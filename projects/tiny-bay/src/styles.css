@@ -84,14 +84,18 @@ p {
 }
 @media (width < 352px) {
     .control-toolbar {
+        --button-width: min(44px, (100vw - 8px) / 7);
         gap: 0;
         padding-inline: 3px;
+    }
+    .control-toolbar .icon-button {
+        flex-basis: var(--button-width);
     }
 }
 .swatch {
     display: grid;
     place-items: center;
-    width: 44px;
+    width: var(--button-width, 44px);
     height: 44px;
     border: 0;
     padding: 0;
@@ -99,8 +103,8 @@ p {
     background: transparent;
 }
 .weather-orb {
-    width: 28px;
-    height: 28px;
+    width: min(28px, var(--button-width, 44px) - 10px);
+    aspect-ratio: 1;
     border-radius: 50%;
     background: var(--weather) center / cover;
     box-shadow:

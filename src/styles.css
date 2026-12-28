@@ -26,7 +26,7 @@ p {
 body {
     position: relative;
     overflow-x: clip;
-    min-height: max(100dvh, 300px);
+    min-height: 100dvh;
 }
 a,
 button {
