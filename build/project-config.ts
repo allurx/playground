@@ -117,8 +117,13 @@ export function deliveryPlugin(notices: readonly Notice[], name?: string): Plugi
                 if (!/<html\b/i.test(entry.source)) {
                     throw new Error(`${name}: portable HTML must contain an <html> root element`);
                 }
-                const header = `<!--\nCopyright 2026 allurx\nSPDX-License-Identifier: Apache-2.0\n\n${license.trim()}${thirdParty ? `\n\n${thirdParty.trim()}` : ""}\n-->`;
-                const html = entry.source.replace(/<html\b/i, (tag) => `${header}\n${tag}`);
+
+                // Keep the charset declaration within the first 1024 bytes for file:// readers.
+                const licenseText = [license, thirdParty]
+                    .map((text) => text.trim())
+                    .filter(Boolean)
+                    .join("\n\n");
+                const html = `${entry.source.trimEnd()}\n<!--\n${licenseText}\n-->\n`;
                 this.emitFile({ type: "asset", fileName: `${name}.html`, source: html });
                 delete bundle["index.html"];
             },
