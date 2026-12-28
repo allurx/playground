@@ -256,13 +256,13 @@ function upperClouds(clock: THREE.Uniform<number>, atlas: THREE.Texture) {
     return mesh;
 }
 
-export function createCloudWorld(group: THREE.Group, clock: THREE.Uniform<number>, requestFrame?: () => void) {
+export function createCloudWorld(group: THREE.Group, clock: THREE.Uniform<number>, requestFrame: () => void) {
     group.add(cloudSea(clock), corona());
     new THREE.TextureLoader().load(
         new URL("../shared/cumulus.webp", import.meta.url).href,
         (atlas) => {
             group.add(upperClouds(clock, atlas));
-            requestFrame?.();
+            requestFrame();
         },
         undefined,
         (error: unknown) => {

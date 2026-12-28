@@ -7,7 +7,7 @@ import * as THREE from "three";
 
 // Recycle spray along short ballistic arcs. Distances and droplet diameters are
 // in scene units, so a plume retains its scale on different pixel densities.
-export function createSurf(roller: (angle: number, z: number) => number) {
+export function createSurf(roller: (angle: number, z: number) => number, clock: THREE.Uniform<number>) {
     let seed = 24357;
     function random() {
         seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -37,7 +37,6 @@ export function createSurf(roller: (angle: number, z: number) => number) {
     geometry.setAttribute("position", quad.getAttribute("position"));
     geometry.setAttribute("origin", new THREE.InstancedBufferAttribute(new Float32Array(origins), 4));
     geometry.setAttribute("launch", new THREE.InstancedBufferAttribute(new Float32Array(launches), 4));
-    const clock = new THREE.Uniform(0);
     const material = new THREE.ShaderMaterial({
         transparent: true,
         depthWrite: false,
@@ -73,5 +72,5 @@ export function createSurf(roller: (angle: number, z: number) => number) {
     spray.frustumCulled = false;
     // The foam is animated by the shader. Its base quad is not a click target.
     spray.raycast = () => undefined;
-    return { spray, clock };
+    return spray;
 }

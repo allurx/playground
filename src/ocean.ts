@@ -4,6 +4,7 @@
  */
 
 import * as THREE from "three";
+import { createFlyingFish } from "./flying-fish.ts";
 import { createSurf } from "./surf.ts";
 
 // Project a uniform sheet of light through a periodic wave field. The red and
@@ -232,13 +233,15 @@ export function createOcean() {
     });
     const water = new THREE.Mesh(oceanGeometry(), material);
     water.receiveShadow = true;
-    const { spray, clock: sprayTime } = createSurf(roller);
-    group.add(water, spray);
+    const spray = createSurf(roller, clock);
+    const school = createFlyingFish();
+    group.add(water, spray, school.group);
+
     return {
         group,
         update(time: number) {
             clock.value = time;
-            sprayTime.value = time;
+            school.update(time);
         },
     };
 }

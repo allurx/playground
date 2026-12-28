@@ -3,29 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Group, MathUtils, type Vector2 } from "three";
+import { MathUtils, type Vector2 } from "three";
 import { element } from "../shared/controls.ts";
 import { createHighlands } from "./highlands.ts";
 import { createOcean } from "./ocean.ts";
-import { createFlyingFish } from "./flight.ts";
-
-function waterWorld() {
-    const ocean = createOcean();
-    const school = createFlyingFish();
-    const group = new Group();
-    group.add(ocean.group, school.group);
-    return {
-        group,
-        update(time: number) {
-            ocean.update(time);
-            school.update(time);
-        },
-    };
-}
 
 export function createLandmarks(requestFrame: () => void) {
     const worlds = [
-        { id: "bay", model: waterWorld(), effect: "wave" },
+        { id: "bay", model: createOcean(), effect: "wave" },
         { id: "island", model: createHighlands(requestFrame), effect: "sun" },
     ] as const;
     const places = worlds.map((world) => ({

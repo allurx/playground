@@ -557,7 +557,7 @@ function cascade(parent: THREE.Group, clock: THREE.Uniform<number>, stops: Point
 
 // Each oasis occupies a small arc in longitude. The shelf leans outward
 // as it descends, leaving air between the pendant rock and the cloud sea.
-export function createHighlands(requestFrame?: () => void) {
+export function createHighlands(requestFrame: () => void) {
     const group = new THREE.Group();
     const clock = new THREE.Uniform(0);
     createCloudWorld(group, clock, requestFrame);
