@@ -1,0 +1,14 @@
+<!-- Copyright 2026 allurx | SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+    <defs>
+        <linearGradient id="sky" x2=".18" y2="1">
+            <stop stop-color="#334a7e"/><stop offset=".62" stop-color="#537fa0"/><stop offset="1" stop-color="#8ed7eb"/>
+        </linearGradient>
+        <linearGradient id="cloud" x2=".18" y2="1">
+            <stop stop-color="#fcfdfd"/><stop offset="1" stop-color="#b2d8e9"/>
+        </linearGradient>
+    </defs>
+    <rect width="48" height="48" fill="url(#sky)"/>
+    <path fill="url(#cloud)" d="M15 25a6 6 0 1 1 0-12 9.4 9.4 0 0 1 17.6 2.3A5 5 0 1 1 34 25Z"/>
+    <path d="m16 29-3 6m11-6-5 10m13-10-3 6" stroke="#effcff" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

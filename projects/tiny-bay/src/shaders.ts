@@ -5,6 +5,7 @@
 
 import { RIPPLE_COUNT } from "./terrain.ts";
 import { landscapeShader } from "./landscape.ts";
+import { underwaterShader } from "./underwater.ts";
 
 export const sceneShader = /* wgsl */ `
 struct Frame {
@@ -13,7 +14,7 @@ struct Frame {
   sand: vec4f, sandWet: vec4f, edgeLight: vec4f, deepWater: vec4f,
   bgTop: vec4f, bgBottom: vec4f,
   // Sky radiance, wind, afternoon lighting and cloud cover.
-  environment: vec4f, misc: vec4f, ripples:array<vec4f,${RIPPLE_COUNT}>
+  environment: vec4f, misc: vec4f, ripples:array<vec4f,${RIPPLE_COUNT}>, raft:vec4f
 };
 @group(0) @binding(0) var<uniform> F: Frame;
 @group(0) @binding(1) var<storage, read> inst: array<vec4f>;
@@ -24,6 +25,7 @@ struct Frame {
 @group(0) @binding(6) var shadowCmp: sampler_comparison;
 @group(0) @binding(7) var sceneTex: texture_2d<f32>;
 @group(0) @binding(8) var distTex: texture_2d<f32>;
+@group(0) @binding(10) var reflectionTex: texture_2d<f32>;
 
 const PI = 3.14159265;
 
@@ -211,30 +213,24 @@ struct BOut { @builtin(position) clip: vec4f, @location(0) ndc: vec2f };
   return o;
 }
 
+@fragment fn fsReflection(i:BOut)->@location(0) vec4f {
+  let a=PI*i.ndc.x;
+  let el=.25*PI*(1.-i.ndc.y);
+  let rd=vec3f(sin(a)*cos(el),sin(el),cos(a)*cos(el));
+  return vec4f(skyPanorama(rd,false),1.);
+}
+
 @fragment fn fsBackdrop(i: BOut) -> OOut {
   let a = F.invViewProj * vec4f(i.ndc, 0.0, 1.0);
   let b = F.invViewProj * vec4f(i.ndc, 1.0, 1.0);
   let ro = a.xyz / a.w;
   let rd = normalize(b.xyz / b.w - ro);
   var col=landscape(rd);
+  let vapour=(1.-smoothstep(.0,.027+.014*F.environment.w,abs(rd.y)))*(.34+.34*F.environment.w);
+  let mist=mix(mix(vec3f(.451,.588,.671),vec3f(.754,.468,.249),F.misc.x),vec3f(.031,.09,.128),F.misc.z);
+  col=mix(col,mist,vapour);
   var o: OOut;
   o.dist=vec4f(1e4,0.,0.,1.);
-  // Project a short plume along the wind. Opaque geometry in front of this pass clips the smoke.
-  let chimney = vec3f(-.46, 2.353, -.58) - ro;
-  let offset = chimney - rd * dot(chimney, rd);
-  if (dot(offset, offset) < 1.28 && rd.y > -.98) {
-    var smoke = 0.0;
-    for (var k = 0; k < 7; k++) {
-      let age = fract(f32(k) / 7.0 + .29 * F.cam.w * F.misc.y);
-      let drift = age * age * (.18 + .58 * F.environment.y) + sin(age * 11.0 + F.cam.w * F.misc.y) * age * .05;
-      let q = chimney + vec3f(-drift, age * (.25 + .4 * age) + .002, 0.0);
-      let d = q - rd * dot(q, rd);
-      let r = .026 + .125 * age;
-      smoke += exp(-dot(d, d) / (r * r)) * (1.0 - age) * smoothstep(.0, .14, age);
-    }
-    let fog = mix(vec3f(.96, .98, 1.0), vec3f(.34, .43, .55), F.misc.z);
-    col = mix(col, fog, (1.0 - exp(-.66 * smoke)) * smoothstep(-.98, -.77, rd.y));
-  }
   o.color = vec4f(col, 1.0);
   return o;
 }
@@ -253,74 +249,26 @@ struct BOut { @builtin(position) clip: vec4f, @location(0) ndc: vec2f };
 @fragment fn fsTerrain(i: SOut) -> OOut {
   let lp = i.lp;
   let N0 = normalize(i.n);
-  let V = normalize(F.cam.xyz - i.wp);
-  let L = F.sun.xyz;
-  let s = wsample(lp.xz);
-  let surf = F.water.x + s.x;
-  // Wind-packed snow has soft, broad variation and a fine crystalline surface.
-  let gp = lp * 84.0;
-  let e = 0.16;
-  let n0 = vnoise(gp);
-  let g = vec3f(vnoise(gp + vec3f(e, 0.0, 0.0)) - n0, 0.0, vnoise(gp + vec3f(0.0, 0.0, e)) - n0) / e;
-  let N = normalize(N0 - g * 0.035);
-  let snowPatch = noise2(lp.xz * 8.0);
-  let wetBand = 1.0 - smoothstep(surf - .012, surf + .035 + .055 * snowPatch, lp.y);
-  var base = mix(F.sand.rgb, F.sandWet.rgb, wetBand);
-  base *= 0.95 + 0.065 * vnoise(lp * vec3f(12.0, 7.0, 22.0)) - 0.025 * n0;
-  let sunVisibility = shadowAt(i.wp);
-  let light = incidentLight(lp, sunVisibility);
-  let under = 1.0 - smoothstep(surf - 0.01, surf + 0.004, lp.y);
-  let ndl = max(dot(N, mix(L, submergedSun(), under)), 0.0);
-  let amb = mix(skyLight(N), oceanAmbient(), under);
-  let snowWrap = pow(clamp(dot(-N, L) * .5 + .5, 0.0, 1.0), 3.0) * .075 * (1.0 - under);
-  let depth = smoothstep(.02, .60, surf - lp.y);
-  let shore = 1.0 - smoothstep(.003, .042, abs(surf - lp.y));
-  let cabin = length(max(abs(lp.xz - vec2f(-.27, -.44)) - vec2f(.31, .295), vec2f(0.0)));
-  let seal = length((lp.xz - vec2f(.217, -.2)) * vec2f(10.,11.));
-  let cabinShadow = .44 * exp(-cabin * 17.0) + .68 * exp(-seal);
-  let occlusion = (1.0 - cabinShadow) * (1.0 - (.20 + .45 * under) * (1.0 - sunVisibility));
-  let snowGrain = .80 + .146 * snowPatch + .163 * n0;
-  var col = base * (amb * occlusion + light * (ndl * mix(.66, .89, under) + snowWrap));
-  col *= mix(snowGrain, 1.0, under);
-  let rimWarmth = max(0., dot(N,normalize(vec3f(-.87,.42,.16))));
-  col += vec3f(.37,.164,.031)*rimWarmth*rimWarmth*F.environment.z*(1.-under)*occlusion;
-  col += vec3f(.075, .14, .16) * shore * (.17 + F.sun.w) * (.5 + snowPatch);
-  // Light concentrates on the submerged face of the ice shelf.
-  let focus = causticAt(lp);
-  let cliff = (1.0 - smoothstep(.38, .91, abs(N.y))) * smoothstep(-.04, .18, surf - lp.y);
-  col += depth * focus * focus * vec3f(.20, .16, .10) * F.sun.w * ndl * (1.0 - cliff) * sunVisibility;
-  if (cliff > .001) {
-    let warp = vnoise(lp * vec3f(6.0, 3.7, 6.0));
-    let ice = lp + vec3f(.06, .025, -.04) * warp;
-    let vein = vnoise(ice * vec3f(23.0, 2.8, 23.0));
-    let crystals = vnoise(ice * vec3f(54.0, 8.0, 54.0));
-    let shelf = mix(vec3f(.038, .23, .35), vec3f(.51, .77, .82), vein * .65 + crystals * .35);
-    let frost = 1.0 - smoothstep(.0, .42, surf - lp.y);
-    let iceColor = mix(shelf, vec3f(.86, .97, 1.0), frost * .73);
-    let fissures = smoothstep(.61, .95, vein) * (.40 + .6 * crystals);
-    let trapped = vec3f(.11, .35, .52) * fissures;
-    let iceLight = amb + light * (.08 + .25 * ndl) + .46 * skyLight(N);
-    col = mix(col, (iceColor + trapped) * iceLight * (.70 + .50 * warp), .91 * cliff);
-  }
-  let windows = .54 * exp(-6.5 * length(lp - vec3f(-.27, 1.55, -.04)));
-  let pier = .32 * exp(-9.5 * length(lp - vec3f(.26, 1.5, .36)));
-  col += vec3f(1.0, .32, .06) * (F.misc.z + .21 * F.environment.z) * (windows + pier);
-  if (lp.y>surf-.05) {
-    let ridges=lp+.028*vnoise(lp*vec3f(19.,34.,16.));
-    let chalk=vnoise(ridges*vec3f(23.,87.,33.));
-    col*=.79+.29*chalk+.14*vnoise(lp*301.);
-    col+=vec3f(.115,.226,.182)*smoothstep(.52,.76,chalk)*(1.-smoothstep(.0,.13,lp.y-surf))*F.sun.w;
-  }
-  col += dielectric(N, V, L, mix(.78, .41, wetBand), .025) * light * ndl * .34;
-  let fres = .028 + .972 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-  col = mix(col, studio(reflect(-V, N), .5), fres * .24 * wetBand * (1.0 - under));
-  var terrain=oout(col,i.wp);
-  terrain.dist.b=1.;
-  return terrain;
+  // Long paths through the water absorb the last traces of colour.
+    let drift=noise2(lp.xz*vec2f(5.,2.2));
+    let coarse=noise2(lp.xz*vec2f(48.,61.));
+    let rippled=sin(lp.x*19.+lp.z*6.+drift*3.);
+    let fine=noise2(lp.xz*272.);
+    let sand=mix(F.sand.rgb,vec3f(.24,.34,.29),coarse*.49+drift*.39);
+    let lines=focalLines(lp.xz*.83);
+    let net=lines*lines*vec3f(.55,.71,.689);
+    let diffuse=skyLight(N0)*.519+sunColor()*max(0.,dot(N0,submergedSun()))*(.22+net);
+    let bed=sand*(.84+.26*fine+.094*rippled)*diffuse*shadowAt(i.wp);
+    var sample=oout(bed*exp(.35*(lp.y-F.water.x)),i.wp);
+    sample.dist.b=1.;
+    return sample;
 }
 
-// ── scene objects ──
-// The cabin, ice floes, animals and pier share a scene mesh; vertex data distinguishes their materials.
+// A single plane supports the temporary shelter and the moored aircraft.
+fn campPosition(p:vec3f) -> vec3f {
+  return p+vec3f(0.,F.raft.x+dot(F.raft.yz,p.xz),0.);
+}
+
 struct ObjectIn {
   @location(0) pos: vec3f,
   @location(1) nrm: vec3f,
@@ -338,9 +286,9 @@ struct ObjectOut {
 @vertex fn vsObjects(v: ObjectIn) -> ObjectOut {
   var o: ObjectOut;
   o.lp = v.pos;
-  o.wp = v.pos;
+  o.wp = campPosition(v.pos);
   o.clip = F.viewProj * vec4f(o.wp, 1.0);
-  o.n = v.nrm;
+  o.n = v.nrm-vec3f(F.raft.y,0.,F.raft.z)*v.nrm.y;
   o.uv = v.uv;
   o.col = v.ex;
   return o;
@@ -351,14 +299,13 @@ struct ObjectOut {
   if (!ff) { N = -N; }
   let V = normalize(F.cam.xyz - i.wp);
   let L = F.sun.xyz;
-  // The generated palette identifies snow, ice and timber without another mesh pass.
-  let rock = i.col.a < -.5 && i.col.a> -1.5;
-  let fur = i.col.a< -1.5 && i.col.a> -2.5;
-  let whale = i.col.a< -2.5;
-  let snow = smoothstep(.71, .85, min(i.col.r, min(i.col.g, i.col.b))) * step(i.col.r, i.col.b + .025)*step(-.5,i.col.a);
-  let timber = smoothstep(.04, .14, i.col.r - i.col.b) * (1.0 - step(.72, i.col.r));
-  let ice = smoothstep(.08, .22, i.col.b - i.col.r) * smoothstep(.40, .65, i.col.g) * (1.0 - snow);
-  // Wood fibres follow the original object-space planks when the boat tilts or turns.
+  let copper=i.col.a< -3.5 && i.col.a> -4.5;
+  let glazing=i.col.a< -4.5 && i.col.a> -5.5;
+  let fabric=i.col.a< -6.5 && i.col.a> -7.5;
+  let airframe=i.col.a< -7.5;
+  if(i.col.a< -5.5 && i.col.a> -6.5){return oout(i.col.rgb*(.71+.22*F.misc.z),i.wp);}
+  let timber = smoothstep(.04, .14, i.col.r - i.col.b) * (1.0 - step(.72, i.col.r))*step(-.5,i.col.a);
+  // Wood fibres follow the original object-space planks.
   let board = i.uv * vec2f(37.0, 5.6);
   let knot = noise2(board);
   let growth = board.x + (knot - .5) * .45;
@@ -373,88 +320,59 @@ struct ObjectOut {
     vnoise(gp + vec3f(0.0, .18, 0.0)) - noise,
     vnoise(gp + vec3f(0.0, 0.0, .18)) - noise
   ) / .18;
-  N = normalize(N - gradient * (.055 * snow + .037 * timber + select(.0,.14,rock)));
-  let light = sunlight(i.lp, i.wp);
-  let night = F.misc.z;
-  let ndl = max(dot(N, L), 0.0);
-  let wet = 1.0 - smoothstep(F.water.x - .008, F.water.x + .025, i.lp.y);
-  let rough = mix(mix(mix(.36, .70, timber), .63, snow), .24, ice);
-  let roughness = mix(rough, .19, wet * .75);
-  let albedo = i.col.rgb * (1.0 + grain * timber + (noise - .5) * (.085 * snow + .033));
-  let ground = wsample(i.lp.xz).w;
-  let contact = .55 + .45 * smoothstep(.0, .11, i.lp.y - ground);
-  let rim = max(0.0, dot(N, normalize(vec3f(.55, .4, -.7))));
-  let rimColor = mix(vec3f(.10, .21, .36), vec3f(.34, .19, .10), F.environment.z);
-  let fill = rimColor * rim * mix(1.0, .55, night);
-  let bounce = vec3f(.08, .051, .021) * (1.0 - wet) * F.environment.z * F.sun.w;
-  let diffuse = mix(.86, .61, snow * F.environment.z);
-  var col = albedo * ((skyLight(N) + bounce) * contact + light * ndl * diffuse + fill);
-  let sheen = pow(1.0 - clamp(dot(V, N), .0, 1.0), 2.0);
-  col += light * sheen * smoothstep(-.23,.36,dot(N,L)) * vec3f(.48,.24,.086) * (1.0-wet);
-  // Recess the timber beneath the sloping eaves, including around the side windows.
-  let wall=abs(i.lp.xz-vec2f(-.27,-.44));
-  let roof=2.165-.803*wall.x;
-  let gap=roof-i.lp.y;
-  let cabin=(1.-smoothstep(.328,.381,max(wall.x,wall.y)))*smoothstep(1.483,1.59,i.lp.y);
-  let underRoof=smoothstep(.0,.018,gap)*(1.-smoothstep(.014,.167,gap));
-  let footing=1.-smoothstep(1.51,1.605,i.lp.y);
-  col*=1.-cabin*(.56*underRoof+.29*footing);
-  let tips=smoothstep(.05,.145,i.col.g-i.col.r)*(1.-smoothstep(.08,.23,i.col.b));
-  let gold=vec3f(1.,.49,.072)*F.environment.z*F.sun.w;
-  let glancing=pow(max(.0,dot(N,normalize(vec3f(-.72,.68,.31)))),2.);
-  col+=gold*(.073*timber+.121*tips+.18*snow)*glancing*(1.-underRoof*cabin);
-  col+=gold*(.009+.043*sheen)*tips;
-  // Preserve the small facets of sunlit snow below the highlight shoulder.
-  col *= 1.0 - .105 * snow * F.environment.z;
-  // Caustics on dark, wet skin stay legible even when the bay absorbs the warm wavelengths.
-  let skin = wet * smoothstep(.034, .12, i.col.b - i.col.r) * (1.0 - smoothstep(.18, .4, i.col.r));
-  col += skin * light * vec3f(.007, .057, .108) * (.18 + .82 * ndl) * (.91 + .18 * noise);
-  col += skin * vec3f(.01, .048, .084) * smoothstep(.25, .86, N.y) * F.sun.w;
-  col += albedo * timber * vec3f(.055, .031, .012) * (.36 + F.sun.w);
-  if(rock){
-    let chip=vnoise(i.lp*vec3f(44.,106.,46.));
-    let marble=.22*chip+.4*vnoise(i.lp*vec3f(31.,82.,22.)+chip*.64)+.38*vnoise(i.lp*vec3f(96.,212.,96.));
-    col*=.17+1.39*marble+.21*noise;
-    col+=vec3f(.15,.115,.062)*smoothstep(.67,.84,marble)*F.sun.w;
+  N = normalize(N - gradient * (.032 * timber + select(.0,.087,fabric)));
+  let light=sunlight(i.wp,i.wp);
+  let night=F.misc.z;
+  let ndl=max(0.,dot(N,L));
+  let wet=1.-smoothstep(F.water.x-.013,F.water.x+.098,i.wp.y);
+  let roughness=mix(mix(.34,.72,timber),.156,wet*.83);
+  let albedo=i.col.rgb*(1.+grain*timber+(noise-.5)*.084);
+  let foot=smoothstep(1.23,1.57,i.lp.y);
+  let ambient=skyLight(N)*vec3f(.55,.72,.91)*(.38+.62*foot);
+  var col=albedo*(ambient+light*ndl*.88);
+  let canopy=length(max(abs(i.lp.xz-vec2f(-.325,-.445))-vec2f(.46,.35),vec2f(0.)));
+  let hangar=length((i.lp.xz-vec2f(1.035,.127))*vec2f(1.88,2.8));
+  col*=1.-(.42*exp(-hangar*hangar)+.43*exp(-canopy*19.))*(1.-smoothstep(1.46,1.553,i.lp.y));
+  let lamp=vec3f(-.48,1.77,-.108)-i.lp;
+  let warmth=exp(-length(lamp)*4.83);
+  if(fabric){
+    let cloth=i.lp.xy+vec2f(.71,-.46)*i.lp.z;
+    let weave=noise2(cloth*vec2f(516.,167.))+.67*noise2(cloth*vec2f(142.,536.));
+    let weathering=vnoise(i.lp*vec3f(17.,5.3,17.))+.36*vnoise(i.lp*92.);
+    col*=.39+.33*weave+.44*weathering;
+    col+=vec3f(1.,.386,.089)*warmth*(.91+.52*weave)*(.62+.58*abs(dot(N,normalize(lamp))));
   }
-  if(snow>.05){
-    let windPacked=vnoise(i.lp*vec3f(11.,33.,9.));
-    col*=.72+.29*windPacked+.19*noise;
+  if(copper||glazing||airframe){
+    let ray=reflect(-V,N);
+    let oxide=noise2(i.lp.xz*44.+i.lp.y*9.);
+    let environment=studio(ray,2.);
+    let fresnel=pow(1.-clamp(dot(N,V),0.,1.),3.);
+    if(airframe){
+      // Bright bare alloy and enamel share a clear coat. The horizontal
+      // glint rolls across the bevels with the pitch of the deck.
+      let alloy=smoothstep(.2,.72,albedo.b);
+      let gloss=mix(.29,.18,alloy)+.055*(noise-.5);
+      let shine=dielectric(N,V,L,gloss,.094+.29*alloy)*ndl;
+      let rim=exp(-18.*abs(ray.y+.02));
+      let sky=environment*(.073+.31*alloy+.23*fresnel+.17*rim);
+      col=col*(.94-.19*alloy)+sky*mix(vec3f(.47,.65,.76),albedo,alloy*.6);
+      col+=light*min(shine,1.57);
+    }else if(copper){
+      let metal=mix(i.col.rgb,vec3f(.067,.268,.235),smoothstep(.56,.895,oxide)*.72);
+      col=col*.54+metal*environment*(.66+.71*fresnel)+min(vec3f(1.32),light*dielectric(N,V,L,.27,.43))*metal;
+    }else{
+      let sky=mix(vec3f(.003,.032,.071),vec3f(.037,.218,.373),smoothstep(-.21,.36,ray.y));
+      let reflected=mix(environment*vec3f(.069,.324,.586),sky,.76)*(1.-.81*night)*(.83+.32*oxide);
+      let gleam=exp(-83.*abs(ray.y+.043+.18*ray.x));
+      let side=exp(-34.*abs(dot(ray,normalize(vec3f(.92,.23,.33)))));
+      col=mix(col,reflected,.71+.23*fresnel)+light*min(.73,dielectric(N,V,L,.17,.042));
+      col+=vec3f(.45,.91,1.)*(.69*gleam+.34*side)*(.27+.73*F.sun.w);
+    }
   }
-  // UVs stay on the pelts as the animals swim. Only the pupils and nose stay glossy.
-  if(fur && i.col.r>.23 && i.col.r<.93){
-    let hairs=noise2(i.uv*vec2f(114.,419.));
-    let spots=noise2(i.uv*vec2f(38.,54.));
-    col*=(.71+.43*hairs+.14*noise)*(1.-.23*smoothstep(.59,.83,spots));
-    col+=vec3f(.31,.30,.237)*sheen*(.37+.63*F.sun.w);
-  }
-  if(whale && i.col.b>.09){
-    let fleck=noise2(i.uv*vec2f(27.,92.));
-    let mottling=noise2(i.uv*vec2f(12.,24.));
-    col*=.71+.37*fleck+.25*mottling;
-    col+=vec3f(.004,.073,.155)*(.38+F.sun.w)*(.42+.58*max(.0,N.y));
-  }
-  // Cloudy glacial ice transmits more light through the thin upper rim than the submerged foot.
-  if (ice > .0) {
-    let fissure = noise2(i.uv * vec2f(43.0, 7.0));
-    let crystal = noise2(i.uv * vec2f(26.0, 33.0));
-    let cloud = clamp(.24 + crystal * .52 + smoothstep(.63, .86, fissure) * .22, .0, 1.0);
-    let backLight = .36 + .64 * max(dot(-N, L), 0.0);
-    let edge = smoothstep(-.035, .05, i.uv.y);
-    let tint = mix(vec3f(.016, .31, .49), vec3f(.46, .91, 1.0), cloud * edge);
-    let lit = tint * (skyLight(N) * .62 + (light + .14) * backLight * .81);
-    col = mix(col, lit, ice * .73);
-    col += ice * light * vec3f(.061,.24,.25)*backLight*edge;
-  }
-  // Snow scatters light into its shaded edges; ice retains a restrained clear coat.
-  col += albedo * light * .085 * snow * pow(max(dot(-N, L) * .5 + .5, 0.0), 2.0);
-  col += dielectric(N, V, L, roughness, mix(.028, .045, ice)) * light * ndl * .7;
-  let fres = .035 + .965 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
-  col = mix(col, studio(reflect(-V, N), .6), fres * (ice * .30 + wet * .18));
-  let warmth = exp(-length(i.lp - vec3f(-.25, 1.65, -.10)) * 7.0);
-  let lantern = exp(-length(i.lp - vec3f(.26, 1.56, .36)) * 11.0);
-  let frontLight=exp(-length(i.lp-vec3f(-.41,1.745,-.092))*12.);
-  col += vec3f(1.0, .34, .036) * (warmth * .51 + lantern * .89 + frontLight*.65) * (.215 + night + .26 * F.misc.x);
+  col += dielectric(N,V,L,roughness,.032)*light*ndl*.76;
+  let fres=.035+.965*pow(1.0-clamp(dot(N,V),0.,1.),5.);
+  col=mix(col,studio(reflect(-V,N),.6),fres*wet*.18);
+  col+=vec3f(1.,.327,.056)*warmth*(.21+.76*max(0.,dot(N,normalize(lamp))))*(.84+.22*night);
   if (i.col.a > .0) {
     // Recessed glass shades around the frame. Reflected sky falls across the warm interior.
     let uv = i.uv;
@@ -494,7 +412,7 @@ struct ObjectOut {
 
 // ── shadow casters ──
 @vertex fn vsShadowTerrain(v: VIn) -> @builtin(position) vec4f { return shadowClip(v.pos); }
-@vertex fn vsShadowObjects(v: ObjectIn) -> @builtin(position) vec4f { return shadowClip(v.pos); }
+@vertex fn vsShadowObjects(v: ObjectIn) -> @builtin(position) vec4f { return shadowClip(campPosition(v.pos)); }
 // ── caustics: refract a grid through the waves onto the sand; brightness = how much each triangle shrinks ──
 struct CaOut {
   @builtin(position) clip: vec4f,
@@ -559,7 +477,9 @@ fn focalLines(xz: vec2f) -> f32 {
   return vec4f(i.att * gain * i.wet * radiance, 1.0);
 }
 
-// The water mesh extends continuously from the shore to the far plane.
+${underwaterShader}
+
+// The water mesh extends continuously from the raft to the far plane.
 struct WOut {
   @builtin(position) clip: vec4f,
   @location(0) wp: vec3f,
@@ -567,10 +487,19 @@ struct WOut {
 };
 @vertex fn vsWaterSurf(v: VIn) -> WOut {
   let s=wsample(v.pos.xz);
+  let reach=length(v.pos.xz);
+  let t=F.cam.w*F.misc.y;
+  // Let the wind lift the open sea, then blend into the local solver at the shoals.
+  let a=dot(v.pos.xz,vec2f(.62,1.18))-1.62*t;
+  let b=dot(v.pos.xz,vec2f(1.99,-.67))-2.15*t;
+  let c=dot(v.pos.xz,vec2f(.54,-.39))-1.21*t;
+  let wave=F.environment.y*mix(.106,.166,step(.5,F.environment.w))*(1.-smoothstep(12.,29.,reach));
+  let lift=wave*(sin(a)+.41*sin(b)+.77*sin(c));
+  let gradient=wave*(vec2f(.62,1.18)*cos(a)+.41*vec2f(1.99,-.67)*cos(b)+.77*vec2f(.54,-.39)*cos(c));
   var o:WOut;
-  o.wp=vec3f(v.pos.x,F.water.x+s.x,v.pos.z);
+  o.wp=vec3f(v.pos.x,F.water.x+s.x+lift,v.pos.z);
   o.clip=F.viewProj*vec4f(o.wp,1.);
-  o.n=normalize(vec3f(-s.y,1.,-s.z));
+  o.n=normalize(vec3f(-s.y-gradient.x,1.,-s.z-gradient.y));
   return o;
 }
 
@@ -578,6 +507,7 @@ struct WOut {
   let pixel=vec2i(pos.xy);
   let color=textureLoad(sceneTex,pixel,0);
   let centre=textureLoad(distTex,pixel,0);
+  if(F.misc.w>.5){return vec4f(diveView(pixel,centre,color.rgb),1.);}
   if(centre.y<F.water.x-.02 || centre.x>38.){return color;}
   // Opposing samples suppress plane slopes. Occlusion is local to the ledge,
   // never applied across the distant panorama or underwater.
@@ -601,7 +531,7 @@ struct WOut {
   return vec4f(p, 0.0, 1.0);
 }
 
-// Only solids at the local waterline contribute a meniscus. A floe cannot cast a ring over the distant bed.
+// Only solids at the local waterline contribute a meniscus. Reject the distant bed.
 fn waterContact(px: vec2i, depth: f32) -> f32 {
   let d = textureLoad(distTex, clamp(px, vec2i(0), vec2i(F.res.xy) - 1), 0).r;
   return 1.0 - smoothstep(.026, .075, abs(depth - d));
@@ -623,12 +553,14 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
   let swell=vec2f(sin(dot(q,vec2f(3.11,6.51))-t*1.39),cos(dot(q,vec2f(6.12,-3.7))+t*1.28));
   let wave=vec2f(cos(dot(q,vec2f(19.3,4.9))+t*1.81)+.56*sin(dot(q,vec2f(-13.4,25.5))-t*2.34),
                  sin(dot(q,vec2f(6.52,29.6))-t*2.1)+.61*cos(dot(q,vec2f(36.,-34.))+t*2.87));
-  let roughness=.023+.038*F.environment.y;
-  var slope=(.91*swell+wave*detail)*roughness;
+  let roughness=.021+.038*F.environment.y+.012*F.environment.w;
+  let grain=vec2f(noise2(q*vec2f(54.,117.)+t*.89),noise2(q.yx*vec2f(66.,147.)-t*1.24))-.5;
+  var slope=(.81*swell+(.77*wave+.38*grain)*detail)*roughness;
   slope*=1.-smoothstep(.13,.94,footprint);
   let broad=sin(dot(p,vec2f(.47,.88))-t*.89)+.51*sin(dot(p,vec2f(1.37,.81))+t*.59);
   slope+=vec2f(broad,-.69*broad)*roughness*.43*(1.-smoothstep(.72,5.,footprint));
   // Outside the finite solver a stroke leaves a moving, dispersing ring in world space.
+  var agitation=length(i.n.xz)*.37+abs(i.wp.y-F.water.x)*.51;
   for(var k=0u;k<${RIPPLE_COUNT}u;k++){
     let impulse=F.ripples[k];
     if(impulse.w<=0.){continue;}
@@ -639,12 +571,34 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
     let offset=d-age*(1.21+F.sigma.w*.68);
     let ring=exp(-offset*offset*8.-age*(1.04+1.2*F.waterTint.w))*cos(offset*27.)*impulse.w*.17;
     slope+=ring*rel/max(.01,length(rel));
+    agitation+=abs(ring);
+  }
+  // Each cell has a different arrival time. Two rings spread from a raindrop
+  // before fading into the disturbed surface.
+  var rainfall=0.;
+  if(F.environment.w>.5 && detail>.012){
+    for(var k=0;k<3;k++){
+      let coord=p*(1.51+f32(k)*.67)+f32(k)*.41;
+      let cell=floor(coord);
+      let seed=hash21(cell+.45);
+      let time=t*(1.14+.37*seed)+seed*4.;
+      let cycle=floor(time);
+      let age=fract(time);
+      let delta=fract(coord)-.5+(vec2f(hash21(cell+cycle),hash21(cell-cycle+4.))-.5)*.42;
+      let r=length(delta);
+      let f=r-.32*age;
+      let wavelet=(exp(-f*f*4221.)-.61*exp(-(f+.061)*(f+.061)*2732.))*(1.-age);
+      slope+=delta/max(.001,r)*wavelet*detail*.14;
+      rainfall+=abs(wavelet)*detail;
+    }
   }
   let N=normalize(i.n+vec3f(slope.x,0.,slope.y));
   let refraction=refract(-V,N,.7502);
   // Reconstruct the sand bed along the refracted ray. The caustic map ends in the
   // shallows, then the same wave folds carry on until absorption hides the seabed.
-  let floorPath=(.68+.25*noise2(p*.82)+.19*radius)/max(.19,-refraction.y);
+  let basin=noise2(p*.43+.22*sin(p.yx*1.38));
+  let depth=.79+.33*basin+smoothstep(1.67,4.53,radius)*(.82+1.05*basin)+.021*radius;
+  let floorPath=depth/max(.19,-refraction.y);
   let hit=i.wp+refraction*floorPath;
   let fade=smoothstep(1.46,2.28,length(hit.xz));
   var focus=causticAt(hit);
@@ -656,8 +610,8 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
   let visibility=shadowAt(i.wp);
   let bedLight=.23+.77*shadowAt(hit);
   let sand=F.sandWet.rgb*(oceanAmbient()+focusedSun(focus)*bedLight*.56);
-  let offshore=smoothstep(1.4,8.8,radius+.54*sin(q.y));
-  let sandColor=sand+focus*focus*vec3f(.21,.18,.13)*F.sun.w*bedLight;
+  let offshore=smoothstep(1.39,9.68,radius+.96*sin(q.y*.77)+2.5*(basin-.5));
+  let sandColor=sand*.76+focus*focus*vec3f(.19,.15,.096)*F.sun.w*bedLight;
   let offshoreColor=F.deepWater.rgb*(.13+.71*F.sun.w);
   let bottom=mix(sandColor,offshoreColor,offshore);
 
@@ -665,27 +619,28 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
   let info=textureLoad(distTex,px,0);
   let od=info.r;
   let objectDepth=max(0.,od-dist);
-  let probe=F.viewProj*vec4f(i.wp+refraction*min(objectDepth,.085),1.);
+  let displacement=refraction-refract(-V,vec3f(0.,1.,0.),.7502);
+  let probe=F.viewProj*vec4f(i.wp+displacement*min(objectDepth,.362),1.);
   let uv=clamp(probe.xy/probe.w*vec2f(.5,-.5)+.5,vec2f(0.),vec2f(1.));
   let od2=textureSampleLevel(distTex,lin,uv,0.).r;
   let original=textureLoad(sceneTex,px,0).rgb;
   let shifted=textureSampleLevel(sceneTex,lin,uv,0.).rgb;
-  let confidence=(1.-smoothstep(.045,.32,abs(od2-od)))*smoothstep(.008,.12,od2-dist);
+  let confidence=smoothstep(.0,.065,od2-dist)*step(textureSampleLevel(distTex,lin,uv,0.).g,F.water.x);
   let submersion=max(0.,F.water.x-info.g);
   let cliffMask=1.-smoothstep(.022,.23,submersion);
-  let nearIsland=1.-smoothstep(.92,1.18,length(i.wp.xz-V.xz*objectDepth));
-  let object=mix(1.,cliffMask,max(nearIsland,info.b))*(1.-smoothstep(450.,500.,od));
+  let object=mix(1.,cliffMask,info.b)*(1.-smoothstep(6.,18.,objectDepth))*step(-.5,info.b);
   let behind=mix(bottom,mix(original,shifted,confidence),object);
-  let path=mix(floorPath,objectDepth*(.76+info.b),object);
-  let trans=exp(-F.sigma.rgb*path*vec3f(.92,.85,.94));
-  let scatter=mix(F.waterTint.rgb,F.deepWater.rgb,offshore)*(.12+.60*F.sun.w);
+  let path=mix(floorPath,objectDepth*(.86+info.b),object);
+  let trans=exp(-F.sigma.rgb*path*vec3f(.98,1.04,.97));
+  let scatter=mix(F.waterTint.rgb,F.deepWater.rgb,offshore)*(.12+.63*F.sun.w);
   var col=mix(scatter,behind,trans);
-  col+=F.waterTint.rgb*focus*.064*F.sun.w*(1.-offshore)*visibility;
+  col+=F.waterTint.rgb*focus*.026*F.sun.w*(1.-offshore)*visibility;
 
-  // Project the broken reflection through the same camera so the hut, lantern,
-  // ice and sky follow the view. Blend to sky radiance outside the frame.
+  // Project the broken reflection through the same camera so the camp, lantern,
+  // raft and sky follow the view. Blend to sky radiance outside the frame.
   let ray=reflect(-V,N);
-  var reflection=landscape(ray);
+  let skyUV=vec2f(.5+atan2(ray.x,ray.z)/(2.*PI),asin(clamp(ray.y,0.,1.))*2./PI);
+  var reflection=textureSampleLevel(reflectionTex,lin,skyUV,0.).rgb;
   let toShore=dot(vec2f(-.25,-.39)-p,ray.xz)/max(.04,dot(ray.xz,ray.xz));
   if(toShore>.0 && toShore<5.) {
     let localPoint=i.wp+ray*toShore;
@@ -723,7 +678,7 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
   image=min(1.,image*.53);
   reflection=mix(reflection,mirrorColor,image);
   let nv=clamp(dot(N,V),.0,1.);
-  let fres=.016+mix(.35,.12,object)*pow(1.-nv,4.9);
+  let fres=.021+mix(.496,.351,object)*pow(1.-nv,4.2);
   col=mix(col,reflection,max(fres,image*.47));
   let variance=length(dpdx(N))+length(dpdy(N));
   let rough=clamp(.092+variance*.4,.092,.27);
@@ -733,20 +688,33 @@ fn waterContact(px: vec2i, depth: f32) -> f32 {
   let alignment=dot(ray.xz,normalize(L.xz))/max(.001,length(ray.xz));
   let fleck=pow(max(0.,alignment),52.)*exp(-abs(ray.y-L.y)*4.1);
   let spark = noise2(p*vec2f(31.,67.)+vec2f(.28,-.63)*t);
-  let gold=mix(sunColor(),vec3f(1.38,.713,.215)*F.sun.w,F.environment.z+F.misc.x);
+  let gold=mix(vec3f(.917,.796,.543),vec3f(.99,.539,.21),F.misc.x)*F.sun.w;
   col+=gold*visibility*fleck*(.077+1.13*smoothstep(.66,.945,facet)*detail*spark)*(1.-.63*object);
   col+=sunColor()*smoothstep(.886,1.,spark)*detail*(.125+1.2*fleck)*(1.-.69*object);
   let streak=pow(max(0.,alignment),149.) * smoothstep(.4,3.1,-dot(p,V.xz));
-  col+=gold*streak*visibility*(.123+1.06*smoothstep(.58,.934,facet))*(1.-smoothstep(.14,1.6,footprint));
-  let radiance=exp(-length(p-vec2f(.26,.36))*5.4)+.86*exp(-length(p-vec2f(-.41,.08))*4.2);
-  col+=vec3f(1.,.52,.09)*radiance*(.18+.81*F.misc.z)*smoothstep(.19,.86,facet);
+  col+=gold*streak*visibility*(.079+.94*smoothstep(.58,.934,facet))*(1.-smoothstep(.14,1.6,footprint));
+  let radiance=exp(-length((p-vec2f(-.48,.17))*vec2f(3.91,1.72)));
+  col+=vec3f(1.,.52,.09)*radiance*(.53+.43*F.misc.z)*smoothstep(.19,.86,facet);
   let dx=vec2i(max(1,i32(.016*F.res.y/dist)),0);
   let a=max(waterContact(px-dx,dist),waterContact(px+dx,dist));
   let b=max(waterContact(px-dx.yx,dist),waterContact(px+dx.yx,dist));
   col+=F.edgeLight.rgb*(.085+.092*facet)*max(a,b)*(1.-smoothstep(.06,.28,path));
+  // Foam breaks up into small chains at the waterline. In the dark, disturbed
+  // plankton pick out the advancing fronts of the local and offshore waves.
+  let disturbed=smoothstep(.044,.224,agitation);
+  let crest=smoothstep(1.09,1.78,broad+.43*wave.x+.34*swell.y)*detail;
+  let whitecaps=crest*smoothstep(.41,.72,spark)*(.107+.27*F.environment.w);
+  let shoreFoam=max(a,b)*.86+contact*.48;
+  let spindrift=smoothstep(.48,.79,facet+.48*grain.x+.24*grain.y);
+  let foam=clamp(whitecaps+shoreFoam*(.19+.81*spindrift)+disturbed*spindrift*.64,0.,.92);
+  let air=mix(vec3f(.47,.672,.753),vec3f(.053,.156,.191),F.misc.z);
+  col=mix(col,air,foam*visibility);
+  col+=rainfall*vec3f(.056,.074,.081);
+  let bloom=pow(max(.0,grain.x+.137),2.);
+  col+=F.misc.z*vec3f(.009,.266,.472)*(foam*.78+disturbed*(.26+3.3*bloom));
   col=mix(col,reflection,smoothstep(9.,115.,dist));
   // A long atmospheric path gradually hides the last waves at the horizon.
-  col=mix(col,original,smoothstep(135.,440.,dist));
+  col=mix(col,original,smoothstep(32.,193.,dist));
   return vec4f(col,1.);
 }
 `;

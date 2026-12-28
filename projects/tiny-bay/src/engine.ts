@@ -6,17 +6,13 @@
 import { type Vec3, type Vec2, clamp, lerp } from "./math.ts";
 import { World } from "./simulation.ts";
 import { Renderer, WebGPUUnavailableError } from "./renderer.ts";
-import { cam, CAM0, fitDist, pickAt, screenRay, waterHit, view, updateCamera } from "./camera.ts";
-import { terrainH } from "./terrain.ts";
+import { cam, CAM0, fitDist, limitDistance, pickAt, screenRay, waterHit, view, updateCamera } from "./camera.ts";
 
 import { element, connectReturnLink } from "../../../shared/controls.ts";
 import { createFrameLoop } from "../../../shared/frame-loop.ts";
 import type { SceneState } from "./scene-api.ts";
 
-type Drag =
-    | { kind: "orbit"; x: number; y: number }
-    | { kind: "boat" }
-    | { kind: "water"; last: Vec3 | null; lt: number; moved: boolean };
+type Drag = { kind: "orbit"; x: number; y: number } | { kind: "water"; last: Vec3 | null; lt: number; moved: boolean };
 interface InputState {
     paused: boolean;
     drag: Drag | null;
@@ -25,10 +21,11 @@ interface InputState {
     zoom: number;
 }
 
-async function startBay() {
+async function startOcean() {
     const canvas = element("#stage", HTMLCanvasElement);
     const bottomBar = element(".bottom-bar", HTMLElement);
     const pause = element("#pause", HTMLButtonElement);
+    const dive = element("#dive", HTMLButtonElement);
     const status = element("#statusText", HTMLElement);
     const fallbackText = element("#fallbackText", HTMLElement);
     const input: InputState = {
@@ -54,7 +51,7 @@ async function startBay() {
     let renderer: Renderer;
     try {
         renderer = await Renderer.create(canvas, world, () => {
-            showFallback("图形设备的连接中断了。请重新加载页面，让小岛再次浮现。", true);
+            showFallback("图形设备的连接中断了。请重新加载页面。", true);
         });
     } catch (e) {
         showFallback(e instanceof WebGPUUnavailableError ? undefined : "场景加载失败，请重新加载后再试。");
@@ -68,8 +65,6 @@ async function startBay() {
         paused: input.paused,
         tide: Math.round(world.tide * 1000),
         energy: world.water.energy,
-        seal: world.objects.seal.mode,
-        capsized: world.objects.boat.capsized,
         wind: world.wind,
         clarity: world.clarity,
         light: world.light,
@@ -123,7 +118,7 @@ async function startBay() {
         }
         pause.setAttribute("aria-pressed", String(on));
         pause.title = on ? "继续" : "暂停";
-        status.textContent = on ? "时间暂歇" : "海湾已苏醒";
+        status.textContent = on ? "时间暂歇" : "动画已继续";
     };
     const setPause = (on: boolean) => {
         applyPause(on);
@@ -139,7 +134,33 @@ async function startBay() {
     pause.addEventListener("click", () => {
         setPause(!input.paused);
     });
+    let surfacePose = { ...CAM0, zoom: 1 };
+    function toggleDepth() {
+        endDrag();
+        input.pinch = null;
+        input.pointers.clear();
+        clearHover();
+        if (cam.submerged) {
+            cam.az = surfacePose.az;
+            cam.el = surfacePose.el;
+            input.zoom = surfacePose.zoom;
+        } else {
+            surfacePose = { ...cam, zoom: input.zoom };
+            cam.az = 0.64;
+            cam.el = 0.067;
+            input.zoom = 1;
+        }
+        cam.submerged = !cam.submerged;
+        cam.dist = input.zoom * fitDist();
+        dive.title = cam.submerged ? "返回海面" : "潜入水下";
+        dive.setAttribute("aria-label", dive.title);
+        dive.toggleAttribute("data-submerged", cam.submerged);
+        status.textContent = cam.submerged ? "已潜入水下" : "已回到海面";
+        requestFrame();
+    }
+    dive.addEventListener("click", toggleDepth);
     const resetView = () => {
+        if (cam.submerged) toggleDepth();
         cam.az = CAM0.az;
         cam.el = CAM0.el;
         cam.dist = fitDist();
@@ -147,8 +168,11 @@ async function startBay() {
         requestFrame();
     };
     element("#resetView", HTMLButtonElement).addEventListener("click", resetView);
+    const tilt = (dy: number) => {
+        cam.el = clamp(cam.el + dy, cam.submerged ? -1.39 : -0.61, 1.3);
+    };
     const zoom = (ratio: number) => {
-        cam.dist = clamp(cam.dist * ratio, 3.2, 36);
+        cam.dist = limitDistance(cam.dist * ratio);
         input.zoom = cam.dist / fitDist();
         requestFrame();
     };
@@ -174,10 +198,11 @@ async function startBay() {
             if (arrow) {
                 e.preventDefault();
                 cam.az += arrow[0];
-                cam.el = clamp(cam.el + arrow[1], 0.056, 1.3);
+                tilt(arrow[1]);
                 requestFrame();
             }
             if (!e.repeat && e.key.toLowerCase() === "w") ripple();
+            if (!e.repeat && e.key.toLowerCase() === "d") toggleDepth();
             if (!e.repeat && e.key.toLowerCase() === "p") setPause(!input.paused);
             if (!e.repeat && e.key.toLowerCase() === "r") resetView();
             if (e.key === "+" || e.key === "-" || e.key === "=") {
@@ -193,22 +218,18 @@ async function startBay() {
         return [e.clientX - r.left, e.clientY - r.top];
     };
     function endDrag() {
-        world.objects.boat.held = false;
         input.drag = null;
         canvas.classList.remove("is-grabbing", "is-water");
     }
     function beginDrag(e: PointerEvent, x: number, y: number) {
         clearHover();
         canvas.classList.add("is-grabbing");
-        if (e.button === 2 || input.paused) {
+        if (e.button === 2 || cam.submerged || input.paused) {
             input.drag = { kind: "orbit", x, y };
             return;
         }
         const pk = pickAt(x, y, world);
-        if (pk.kind === "boat") {
-            input.drag = { kind: "boat" };
-            world.objects.boat.held = true;
-        } else if (pk.kind === "water") {
+        if (pk.kind === "water") {
             input.drag = { kind: "water", last: pk.q, lt: performance.now(), moved: false };
             canvas.classList.replace("is-grabbing", "is-water");
         } else input.drag = { kind: "orbit", x, y };
@@ -218,26 +239,18 @@ async function startBay() {
         if (!d) return;
         if (d.kind === "orbit") {
             cam.az -= (x - d.x) * 0.0062;
-            cam.el = clamp(cam.el + (y - d.y) * 0.0048, 0.056, 1.3);
+            tilt((y - d.y) * 0.0048);
             d.x = x;
             d.y = y;
             requestFrame();
             return;
         }
+        d.moved = true;
         const q = waterHit(screenRay(x, y), world);
         if (!q) {
-            if (d.kind === "water") d.last = null;
+            d.last = null;
             return;
         }
-        if (d.kind === "boat") {
-            if (terrainH(q[0], q[2]) < world.water.level - 0.07 && Math.hypot(q[0], q[2]) < 80) {
-                world.water.stir(q[0], q[2], 1.4, Math.hypot(q[0] - world.objects.boat.x, q[2] - world.objects.boat.z));
-                world.objects.boat.x = q[0];
-                world.objects.boat.z = q[2];
-            }
-            return;
-        }
-        const L = world.water.level;
         const now = performance.now();
         if (d.last) {
             const distance = Math.hypot(q[0] - d.last[0], q[2] - d.last[2]);
@@ -246,10 +259,9 @@ async function startBay() {
             for (let step = 1; step <= count; step++) {
                 const px = lerp(d.last[0], q[0], step / count);
                 const pz = lerp(d.last[2], q[2], step / count);
-                if (terrainH(px, pz) < L - 0.01) world.water.stir(px, pz, speed, distance / count);
+                world.water.stir(px, pz, speed, distance / count);
             }
         }
-        d.moved = true;
         d.last = q;
         d.lt = now;
     }
@@ -288,13 +300,13 @@ async function startBay() {
         if (input.pinch && input.pointers.size >= 2) {
             const [a, b] = [...input.pointers.values()] as [Vec2, Vec2, ...Vec2[]];
             const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-            cam.dist = clamp((input.pinch.dist * input.pinch.d) / Math.max(d, 1), 3.2, 36);
+            cam.dist = limitDistance((input.pinch.dist * input.pinch.d) / Math.max(d, 1));
             input.zoom = cam.dist / fitDist();
             requestFrame();
             const mx = (a[0] + b[0]) / 2,
                 my = (a[1] + b[1]) / 2;
             cam.az -= (mx - input.pinch.mx) * 0.004;
-            cam.el = clamp(cam.el + (my - input.pinch.my) * 0.003, 0.056, 1.3);
+            tilt((my - input.pinch.my) * 0.003);
             input.pinch.mx = mx;
             input.pinch.my = my;
             return;
@@ -334,14 +346,11 @@ async function startBay() {
         { passive: false }
     );
     function clearHover() {
-        canvas.classList.remove("is-pick", "is-water");
+        canvas.classList.remove("is-water");
     }
     function hover(x: number, y: number) {
-        if (input.paused) return;
-        const pk = pickAt(x, y, world),
-            k = pk.kind;
-        canvas.classList.toggle("is-pick", k === "boat");
-        canvas.classList.toggle("is-water", k === "water");
+        const pk = pickAt(x, y, world);
+        canvas.classList.toggle("is-water", !input.paused && pk.kind === "water");
     }
 
     resetView();
@@ -364,7 +373,7 @@ async function startBay() {
             }
         }
 
-        updateCamera(canvas.clientWidth, canvas.clientHeight, input.zoom);
+        updateCamera(canvas.clientWidth, canvas.clientHeight, input.zoom, world.water.level);
         renderer.render(view);
         if (!input.paused) requestFrame();
     }
@@ -386,9 +395,9 @@ async function startBay() {
     status.classList.add("sr-only");
     canvas.inert = false;
     bottomBar.inert = false;
-    status.textContent = input.paused ? "时间暂歇" : "海湾已苏醒";
+    status.textContent = input.paused ? "时间暂歇" : "海面已苏醒";
     window.dispatchEvent(new CustomEvent("scene:ready"));
 }
 
 connectReturnLink();
-void startBay();
+void startOcean();

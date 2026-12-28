@@ -6,7 +6,12 @@
 @import "../../../shared/controls.css";
 
 :root {
-    --paper: #fff6e7;
+    --paper: #e3eff1;
+    --ink: #143f4a;
+    --muted: #3e6271;
+    --accent: #065977;
+    --glass: #e9f7faf0;
+    --active: #39798826;
     color-scheme: light;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     font-synthesis: none;
@@ -54,9 +59,6 @@ p {
 #stage.is-grabbing {
     cursor: var(--drag, grabbing);
 }
-#stage.is-pick {
-    cursor: var(--choose, pointer);
-}
 #stage.is-water {
     cursor: crosshair;
 }
@@ -76,6 +78,15 @@ p {
 
 .swatches {
     display: flex;
+}
+#dive[data-submerged] .icon {
+    transform: rotate(180deg);
+}
+@media (width < 352px) {
+    .control-toolbar {
+        gap: 0;
+        padding-inline: 3px;
+    }
 }
 .swatch {
     display: grid;
@@ -100,8 +111,8 @@ p {
 .weather-orb.daylight {
     --weather: url("./icons/daylight.svg?inline");
 }
-.weather-orb.snowfall {
-    --weather: url("./icons/snowfall.svg?inline");
+.weather-orb.rain {
+    --weather: url("./icons/rain.svg?inline");
 }
 .weather-orb.aurora {
     --weather: url("./icons/aurora.svg?inline");
@@ -201,7 +212,8 @@ body[data-weather="sunset"] {
     --accent: #a35f48;
     --active: #a35f4812;
 }
-body[data-weather="lime"] {
+body[data-weather="lime"],
+body:has(#dive[data-submerged]) {
     --paper: #102536;
     --ink: #e0eef0;
     --muted: #a0bcc7;

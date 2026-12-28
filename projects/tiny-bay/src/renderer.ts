@@ -7,7 +7,7 @@ import { type Vec4, type Matrix, v3, type Vec3, M4, ortho } from "./math.ts";
 import type { ScenePalette, World } from "./simulation.ts";
 import {
     OBJECT_VERTEX_FLOATS,
-    BayMesh,
+    buildCampMesh,
     buildBubbles,
     type MeshData,
     buildTerrainMesh,
@@ -16,6 +16,7 @@ import {
     buildIcosphere,
 } from "./models.ts";
 import { GN, GDX, RIPPLE_COUNT, HALF } from "./terrain.ts";
+import { buildFish, buildReef } from "./reef.ts";
 import type { CameraView } from "./camera.ts";
 import { compositeShader, sceneShader } from "./shaders.ts";
 
@@ -40,62 +41,51 @@ interface GroupOptions {
     shadow?: GPUTextureView;
     scene?: GPUTextureView;
     dist?: GPUTextureView;
+    reflection?: GPUTextureView;
 }
 type Palette = Record<
     "sigma" | "waterTint" | "sand" | "sandWet" | "edgeLight" | "deepWater" | "bgTop" | "bgBottom",
     Vec4
 >;
-const arctic: Palette = {
-    sigma: [1.83, 0.47, 0.19, 0],
-    waterTint: [0.006, 0.26, 0.58, 1.0],
-    sand: [0.77, 0.88, 0.97, 1],
-    sandWet: [0.16, 0.66, 0.87, 1],
-    edgeLight: [0.43, 0.9, 1.1, 1],
-    deepWater: [0.002, 0.23, 0.46, 1],
-    bgTop: [0.044, 0.24, 0.53, 1],
-    bgBottom: [0.41, 0.65, 0.82, 1],
+const ocean: Palette = {
+    sigma: [1.63, 0.384, 0.24, 0],
+    waterTint: [0.009, 0.335, 0.414, 1],
+    sand: [0.44, 0.527, 0.49, 1],
+    sandWet: [0.519, 0.617, 0.546, 1],
+    edgeLight: [0.67, 0.83, 0.92, 1],
+    deepWater: [0.002, 0.086, 0.17, 1],
+    bgTop: [0.055, 0.158, 0.231, 1],
+    bgBottom: [0.275, 0.443, 0.531, 1],
 };
 const PALETTES: Record<ScenePalette, Palette> = {
-    lagoon: {
-        ...arctic,
-        sigma: [1.81, 0.39, 0.21, 0],
-        waterTint: [0.004, 0.41, 0.465, 1],
-        deepWater: [0.002, 0.21, 0.294, 1],
-        sand: [0.93, 0.9, 0.82, 1],
-        sandWet: [0.58, 0.84, 0.79, 1],
-        edgeLight: [1.12, 0.94, 0.66, 1],
-        bgTop: [0.047, 0.383, 0.731, 1],
-        bgBottom: [0.12, 0.33, 0.37, 1],
-    },
+    lagoon: ocean,
     raspberry: {
-        ...arctic,
-        bgTop: [0.191, 0.281, 0.393, 1],
-        bgBottom: [0.36, 0.49, 0.561, 1],
-        sandWet: [0.39, 0.61, 0.69, 1],
-        waterTint: [0.037, 0.273, 0.342, 1],
-        edgeLight: [0.62, 0.841, 0.948, 1],
+        ...ocean,
+        sigma: [1.93, 0.61, 0.39, 0],
+        waterTint: [0.026, 0.158, 0.235, 1],
+        edgeLight: [0.54, 0.759, 0.85, 1],
     },
     lime: {
-        ...arctic,
-        bgTop: [0.006, 0.012, 0.055, 1],
-        bgBottom: [0.018, 0.035, 0.047, 1],
-        edgeLight: [0.1, 0.48, 0.76, 1],
-        deepWater: [0.001, 0.042, 0.095, 1],
-        waterTint: [0.035, 0.18, 0.21, 1],
-        sand: [0.81, 0.9, 0.95, 1],
+        ...ocean,
+        waterTint: [0.007, 0.12, 0.139, 1],
+        deepWater: [0.002, 0.039, 0.074, 1],
+        bgTop: [0.004, 0.013, 0.052, 1],
+        bgBottom: [0.014, 0.041, 0.068, 1],
     },
     sunset: {
-        ...arctic,
-        bgTop: [0.123, 0.196, 0.327, 1],
-        bgBottom: [0.293, 0.196, 0.112, 1],
-        edgeLight: [1.1, 0.83, 0.52, 1],
-        deepWater: [0.026, 0.22, 0.34, 1],
-        waterTint: [0.12, 0.27, 0.29, 1],
-        sand: [0.94, 0.94, 0.9, 1],
-        sandWet: [0.56, 0.68, 0.68, 1],
+        ...ocean,
+        waterTint: [0.069, 0.211, 0.258, 1],
+        deepWater: [0.018, 0.07, 0.131, 1],
+        edgeLight: [0.86, 0.63, 0.436, 1],
     },
 };
-const FRAME_FLOATS = 104 + RIPPLE_COUNT * 4,
+const lightLevels: Record<ScenePalette, [number, number]> = {
+    lagoon: [0.84, 0.95],
+    raspberry: [0.38, 0.76],
+    lime: [0.19, 0.89],
+    sunset: [0.78, 0.9],
+};
+const FRAME_FLOATS = 108 + RIPPLE_COUNT * 4,
     SHADOW_RES = 2048,
     CAUSTIC_RES = 512,
     MSAA = 4;
@@ -135,8 +125,6 @@ export class Renderer {
     ctx: GPUCanvasContext;
     format: GPUTextureFormat;
     frame: Matrix;
-    readonly models = new BayMesh();
-    private readonly movingStart = (this.models.parts[0]?.start ?? 0) * OBJECT_VERTEX_FLOATS;
     frameBuf: GPUBuffer;
     bubbleBuf: GPUBuffer;
     readonly bubbleCount: number;
@@ -146,7 +134,7 @@ export class Renderer {
     dummy: { depth: GPUTextureView; color: GPUTextureView };
     lin: GPUSampler;
     cmp: GPUSampler;
-    M: Record<"terrain" | "surf" | "caustic" | "bubble" | "objects", MeshBuffers>;
+    M: Record<"terrain" | "surf" | "caustic" | "bubble" | "objects" | "reef" | "fish", MeshBuffers>;
     mod: GPUShaderModule;
     modComp: GPUShaderModule;
     bgl: GPUBindGroupLayout;
@@ -155,6 +143,8 @@ export class Renderer {
         | "shadowObjects"
         | "caustic"
         | "backdrop"
+        | "reflection"
+        | "reef"
         | "terrain"
         | "objects"
         | "bubble"
@@ -163,7 +153,14 @@ export class Renderer {
         | "comp",
         GPURenderPipeline
     >;
-    views: { caustic: GPUTextureView; shadow: GPUTextureView; water: GPUTextureView; sky: GPUTextureView };
+    views: {
+        caustic: GPUTextureView;
+        shadow: GPUTextureView;
+        water: GPUTextureView;
+        sky: GPUTextureView;
+        clouds: GPUTextureView;
+        reflection: GPUTextureView;
+    };
     bgShadow: GPUBindGroup;
     bgCaustic: GPUBindGroup;
     bgOpaque: GPUBindGroup;
@@ -181,10 +178,12 @@ export class Renderer {
 
         const sky = new Image();
         sky.src = new URL("./assets/firmament.webp", import.meta.url).href;
-        await sky.decode();
+        const clouds = new Image();
+        clouds.src = new URL("../../../shared/cumulus.webp", import.meta.url).href;
+        await Promise.all([sky.decode(), clouds.decode()]);
         const dev = await adapter.requestDevice();
         try {
-            const renderer = new Renderer(canvas, dev, world, sky, onFailure);
+            const renderer = new Renderer(canvas, dev, world, sky, clouds, onFailure);
             await renderer.checkShaders();
             return renderer;
         } catch (error) {
@@ -197,6 +196,7 @@ export class Renderer {
         dev: GPUDevice,
         world: World,
         sky: HTMLImageElement,
+        clouds: HTMLImageElement,
         onFailure?: (info: GPUDeviceLostInfo | GPUError) => void
     ) {
         this.canvas = canvas;
@@ -249,13 +249,16 @@ export class Renderer {
             format: "depth32float",
             usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING,
         });
-        const size = [sky.naturalWidth, sky.naturalHeight];
-        const panorama = dev.createTexture({
-            size,
-            format: "rgba8unorm-srgb",
-            usage: TU.TEXTURE_BINDING | TU.RENDER_ATTACHMENT | TU.COPY_DST,
-        });
-        dev.queue.copyExternalImageToTexture({ source: sky }, { texture: panorama }, size);
+        function upload(image: HTMLImageElement, format: GPUTextureFormat) {
+            const size = [image.naturalWidth, image.naturalHeight];
+            const texture = dev.createTexture({
+                size,
+                format,
+                usage: TU.TEXTURE_BINDING | TU.RENDER_ATTACHMENT | TU.COPY_DST,
+            });
+            dev.queue.copyExternalImageToTexture({ source: image }, { texture }, size);
+            return texture.createView();
+        }
         this.dummy = {
             depth: dev.createTexture({ size: [1, 1], format: "depth32float", usage: TU.TEXTURE_BINDING }).createView(),
             color: dev.createTexture({ size: [1, 1], format: "rgba16float", usage: TU.TEXTURE_BINDING }).createView(),
@@ -280,13 +283,14 @@ export class Renderer {
             dev.queue.writeBuffer(ib, 0, m.i);
             return { vb, ib, count: m.i.length };
         };
-        const objects = this.models;
         this.M = {
             terrain: mesh(buildTerrainMesh()),
             surf: mesh(buildWaterMesh()),
             caustic: mesh(buildCausticMesh()),
             bubble: mesh(buildIcosphere(1)),
-            objects: mesh({ v: objects.vertices, i: objects.indices }),
+            objects: mesh(buildCampMesh()),
+            reef: mesh(buildReef()),
+            fish: mesh(buildFish()),
         };
 
         this.mod = dev.createShaderModule({ code: sceneShader, label: "scene" });
@@ -305,6 +309,8 @@ export class Renderer {
                 { binding: 7, visibility: VF, texture: { sampleType: "float" } },
                 { binding: 8, visibility: VF, texture: { sampleType: "float" } },
                 { binding: 9, visibility: S.FRAGMENT, texture: { sampleType: "float" } },
+                { binding: 10, visibility: S.FRAGMENT, texture: { sampleType: "float" } },
+                { binding: 11, visibility: S.FRAGMENT, texture: { sampleType: "float" } },
             ],
         });
         const layout = dev.createPipelineLayout({ bindGroupLayouts: [this.bgl] });
@@ -339,6 +345,8 @@ export class Renderer {
                 targets: [{ format: "rgba16float", blend: ADD }],
             }),
             backdrop: pipe({ vs: "vsFull", fs: "fsBackdrop", targets: OPQ, depth: dR, ms: MSAA }),
+            reflection: pipe({ vs: "vsFull", fs: "fsReflection", targets: [{ format: "rgba16float" }] }),
+            reef: pipe({ vs: "vsReef", fs: "fsReef", buffers: GEN, targets: OPQ, depth: dW, ms: MSAA }),
             terrain: pipe({ vs: "vsTerrain", fs: "fsTerrain", buffers: GEN, targets: OPQ, depth: dW, ms: MSAA }),
             objects: pipe({
                 vs: "vsObjects",
@@ -370,7 +378,16 @@ export class Renderer {
             caustic: this.causticTex.createView(),
             shadow: this.shadowTex.createView(),
             water: this.waterTex.createView(),
-            sky: panorama.createView(),
+            sky: upload(sky, "rgba8unorm-srgb"),
+            // The cloud atlas encodes transmission in three directions, not display colours.
+            clouds: upload(clouds, "rgba8unorm"),
+            reflection: dev
+                .createTexture({
+                    size: [320, 96],
+                    format: "rgba16float",
+                    usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING,
+                })
+                .createView(),
         };
         // groups that do not depend on the canvas size
         this.bgShadow = this.group({ shadow: this.dummy.depth });
@@ -392,6 +409,8 @@ export class Renderer {
                 { binding: 7, resource: o.scene ?? d.color },
                 { binding: 8, resource: o.dist ?? d.color },
                 { binding: 9, resource: this.views.sky },
+                { binding: 10, resource: o.reflection ?? d.color },
+                { binding: 11, resource: this.views.clouds },
             ],
         });
     }
@@ -458,7 +477,7 @@ export class Renderer {
             finalMS: target("rgba16float", MSAA),
             final: target("rgba16float", 1, true),
         };
-        const water = this.group({ scene: views.scene, dist: views.dist });
+        const water = this.group({ scene: views.scene, dist: views.dist, reflection: this.views.reflection });
         const composite = this.dev.createBindGroup({
             layout: this.pp.comp.getBindGroupLayout(0),
             entries: [{ binding: 0, resource: views.final }],
@@ -480,12 +499,12 @@ export class Renderer {
         const L = v3.norm(
             afternoon ? [-0.716, 0.41, -0.7] : weather === "sunset" ? [-0.74, 0.23, -0.67] : [-0.5, 0.78, 0.38]
         );
-        const cloud = weather === "raspberry" ? 0.82 : 0;
-        const weatherSun = weather === "lime" ? 0.24 : (weather === "sunset" ? 0.84 : 0.92) * (1 - cloud * 0.48);
-        const sunStrength = weatherSun * (0.35 + W.light) * (afternoon ? 1.22 : 1);
-        const skyStrength = 1 + (W.light - 0.65) * 0.35;
+        const cloud = weather === "raspberry" ? 0.94 : 0;
+        const [solar, sky] = lightLevels[weather];
+        const sunStrength = solar * (0.35 + W.light);
+        const skyStrength = sky * (1 + (W.light - 0.65) * 0.35);
         const absorption = 1.9 - W.clarity * 1.5;
-        // The sun's shadow camera covers the island and its shallows.
+        // The sun's shadow camera covers the camp and the water close to it.
         const c: Vec3 = [0, 1.0, 0],
             eye = v3.madd(c, L, 8);
         const sv = M4.lookAt(eye, c, Math.abs(L[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0]);
@@ -504,8 +523,9 @@ export class Renderer {
         put(88, P.bgTop);
         put(92, P.bgBottom);
         put(96, [skyStrength, W.wind, afternoon ? 1 : 0, cloud]);
-        put(100, [weather === "sunset" ? 1 : 0, W.reduced ? 0 : 1, weather === "lime" ? 1 : 0, 0]);
+        put(100, [weather === "sunset" ? 1 : 0, W.reduced ? 0 : 1, weather === "lime" ? 1 : 0, Number(view.submerged)]);
         f.set(W.water.ripples, 104);
+        put(FRAME_FLOATS - 4, W.campPose());
     }
     render(view: CameraView) {
         if (this.lost) return;
@@ -517,15 +537,6 @@ export class Renderer {
         const targets = this.resize();
         this.fillFrame(view, targets.width, targets.height);
         q.writeBuffer(this.frameBuf, 0, this.frame);
-        this.models.updateVertices(W);
-        // The hull, flags and wildlife follow the static island data in this buffer.
-        // Destination offsets count bytes. Typed-array source offsets count floats.
-        q.writeBuffer(
-            M.objects.vb,
-            this.movingStart * Float32Array.BYTES_PER_ELEMENT,
-            this.models.vertices,
-            this.movingStart
-        );
         W.water.pack();
         q.writeTexture({ texture: this.waterTex }, W.water.tex, { bytesPerRow: GN * 16 }, [GN, GN]);
         const enc = dev.createCommandEncoder();
@@ -570,6 +581,17 @@ export class Renderer {
             p.end();
         }
         const V = targets.views;
+        // Filter the sky over each wave facet. Small stars and narrow ring lanes
+        // would alias if the full-resolution panorama was sampled at each crest.
+        if (!view.submerged) {
+            const p = enc.beginRenderPass({
+                colorAttachments: [{ view: this.views.reflection, loadOp: "clear", storeOp: "store" }],
+            });
+            p.setBindGroup(0, this.bgOpaque);
+            p.setPipeline(pp.reflection);
+            p.draw(3);
+            p.end();
+        }
         // 3. everything solid, with its distance from the eye
         {
             const p = enc.beginRenderPass({
@@ -603,6 +625,9 @@ export class Renderer {
             draw(p, M.terrain);
             p.setPipeline(pp.objects);
             draw(p, M.objects);
+            p.setPipeline(pp.reef);
+            draw(p, M.reef);
+            draw(p, M.fish, 65);
             p.setPipeline(pp.bubble);
             draw(p, M.bubble, this.bubbleCount);
             p.end();
@@ -624,8 +649,10 @@ export class Renderer {
             p.setBindGroup(0, targets.water);
             p.setPipeline(pp.copy);
             p.draw(3);
-            p.setPipeline(pp.surf);
-            draw(p, M.surf);
+            if (!view.submerged) {
+                p.setPipeline(pp.surf);
+                draw(p, M.surf);
+            }
             p.end();
         }
         // 5. tone and dither to the canvas

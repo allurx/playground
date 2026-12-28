@@ -9,9 +9,12 @@ SPDX-License-Identifier: Apache-2.0
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#b3dafa" />
-        <meta name="description" content="小小海湾：在极地海湾拨水、拖船，观看鲸鱼游过浮冰。" />
+        <meta
+            name="description"
+            content="星环下，无垠的大海托起一座临时庇护所。拨动海水，或潜入水下，看鱼群穿过礁石与海藻。"
+        />
         <meta name="color-scheme" content="light" />
-        <title>小小海湾 · Allurx Playground</title>
+        <title>水之境 · Playground</title>
         <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
         <link rel="stylesheet" href="./src/styles.css" />
         <script type="module" src="./src/engine.ts"></script>
@@ -20,8 +23,8 @@ SPDX-License-Identifier: Apache-2.0
         <canvas
             id="stage"
             tabindex="0"
-            aria-label="小小海湾互动场景"
-            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - w Space p r"
+            aria-label="水之境互动场景"
+            aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Plus = - w d Space p r"
             inert
         ></canvas>
 
@@ -34,10 +37,10 @@ SPDX-License-Identifier: Apache-2.0
                 title="返回作品集"
                 ><span class="icon" data-icon="back" aria-hidden="true"></span
             ></a>
-            <h1 class="sr-only">小小海湾</h1>
+            <h1 class="sr-only">水之境</h1>
         </header>
         <noscript>请启用 JavaScript 后查看互动场景。</noscript>
-        <p id="statusText" role="status">小岛正在苏醒</p>
+        <p id="statusText" role="status">海面正在浮现</p>
 
         <footer class="layer bottom-bar control-dock" inert>
             <div class="action-bar control-toolbar live" role="group" aria-label="场景工具">
@@ -61,9 +64,9 @@ SPDX-License-Identifier: Apache-2.0
                         type="button"
                         data-palette="raspberry"
                         aria-pressed="false"
-                        aria-label="飘雪"
+                        aria-label="阵雨"
                     >
-                        <i class="weather-orb snowfall" aria-hidden="true"></i>
+                        <i class="weather-orb rain" aria-hidden="true"></i>
                     </button>
                     <button class="swatch" type="button" data-palette="lime" aria-pressed="false" aria-label="极光">
                         <i class="weather-orb aurora" aria-hidden="true"></i>
@@ -73,6 +76,11 @@ SPDX-License-Identifier: Apache-2.0
                     </button>
                 </div>
 
+                <button type="button" class="icon-button" id="dive" aria-label="潜入水下" title="潜入水下">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 6q2.5-2.7 5 0t5 0 5 0 5 0M12 10v10m-5-5 5 5 5-5" />
+                    </svg>
+                </button>
                 <button type="button" class="icon-button" id="resetView" aria-label="复位视角" title="复位视角">
                     <span class="icon" data-icon="reset" aria-hidden="true"></span>
                 </button>
@@ -81,7 +89,7 @@ SPDX-License-Identifier: Apache-2.0
         <div id="fallback" role="alert">
             <div>
                 <span class="fallback-icon icon" data-icon="mountains" aria-hidden="true"></span>
-                <h2 id="fallbackTitle" tabindex="-1">海湾暂时无法打开</h2>
+                <h2 id="fallbackTitle" tabindex="-1">水之境暂时无法打开</h2>
                 <p id="fallbackText">此场景需要支持 WebGPU 的浏览器，并开启硬件加速。</p>
             </div>
         </div>

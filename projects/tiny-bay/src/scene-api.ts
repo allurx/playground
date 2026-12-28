@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { ScenePalette, SealMode } from "./simulation.ts";
-export type { ScenePalette, SealMode } from "./simulation.ts";
+import type { ScenePalette } from "./simulation.ts";
+export type { ScenePalette } from "./simulation.ts";
 
 /**
  * Tide is measured in millimetres relative to calm water, from -100 to 100.
@@ -14,8 +14,6 @@ export interface SceneState {
     paused: boolean;
     tide: number;
     energy: number;
-    seal: SealMode;
-    capsized: boolean;
     wind: number;
     clarity: number;
     light: number;

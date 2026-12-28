@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { smooth, lerp, type Vec3 } from "./math.ts";
+import { smooth, type Vec3 } from "./math.ts";
 
-// The near-field solver covers the island and its immediate shallows.
+// The near-field solver covers the raft and the water around it.
 export const HALF = 2.35,
     SIDE = 2 * HALF,
     WL0 = 1.3,
@@ -13,17 +13,22 @@ export const HALF = 2.35,
     GDX = SIDE / GN,
     RIPPLE_COUNT = 12;
 
+// Use the exact same single-precision cell edges for the GPU mesh and picking.
+// Beyond the solver the intervals grow geometrically until they cover the horizon.
+const offshoreCells = 61;
+export const waterAxis = Array.from({ length: GN + 2 * offshoreCells + 1 }, (_, i) => {
+    const cell = i - offshoreCells - GN * 0.5;
+    const outside = Math.abs(cell) - GN * 0.5;
+    return Math.fround(outside <= 0 ? cell * GDX : Math.sign(cell) * (HALF + (GDX * (1.136 ** outside - 1)) / 0.136));
+});
+
 export function terrainH(x: number, z: number) {
-    // Vary the shoreline without changing the level foundation under the cabin.
-    const radial = Math.hypot((x + 0.25) / 1.08, (z + 0.39) / 0.84);
-    const r = radial + smooth(0.57, 0.86, radial) * (0.026 * Math.sin(x * 14 + z * 6) + 0.015 * Math.cos(z * 21));
-    let h = 0.42 + 0.018 * Math.sin(x * 2.4 + z) * Math.cos(z * 2.1);
-    h = lerp(h, 1.495, 1 - smooth(0.58, 1.02, r));
-    h += 0.026 * Math.sin(x * 7) * Math.cos(z * 6) * (1 - smooth(0.55, 0.85, r));
-    // Wind-scoured ridges are confined to the beach, clear of the level cabin pad.
-    const shore = smooth(0.592, 0.68, r) * (1 - smooth(0.82, 1, r));
-    const ridges = Math.sin(41 * x + 6 * z) + 0.52 * Math.sin(78 * x + 43 * z) + 0.27 * Math.sin(89 * x - 43 * z);
-    return h + shore * ridges * 0.026;
+    // A shallow ridge under the raft falls away into an open channel on every side.
+    const h = 0.16 + 0.083 * Math.sin(x * 1.24 + z) * Math.cos(z * 2.1);
+    const distance = Math.hypot(x, z);
+    const shelf = smooth(2.1, 3.6, distance);
+    const ridgeline = 0.19 * Math.sin(0.95 * x + 0.43 * z) + 0.14 * Math.cos(1.72 * z - x * 0.36);
+    return h - shelf * (1.28 + ridgeline + smooth(5.6, 15, distance) * 6.1);
 }
 export function terrainNormal(x: number, z: number, out: Vec3) {
     const e = 0.01;

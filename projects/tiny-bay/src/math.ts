@@ -10,8 +10,6 @@ export type Vec4 = [number, number, number, number];
 export type Vector = readonly number[];
 export type Matrix = Float32Array<ArrayBuffer>;
 export type Matrix4 = Matrix & Record<0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15, number>;
-export const AXES2 = [0, 1] as const;
-export const AXES3 = [0, 1, 2] as const;
 export const TAU = Math.PI * 2;
 export const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
