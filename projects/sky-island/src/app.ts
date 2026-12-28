@@ -8,9 +8,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { bindLandmarkHover, element, connectReturnLink } from "../../../shared/controls.ts";
 import { createFrameLoop } from "../../../shared/frame-loop.ts";
 import { createLighting } from "../../../shared/lighting.ts";
-import { createWorld } from "./world.ts";
+import { clearRidges, createRoutes } from "./navigation.ts";
+import { createWorld, type Sight } from "./world.ts";
 import { createAtmosphere } from "./atmosphere.ts";
-import { createLandmarks } from "./landmarks.ts";
 
 connectReturnLink();
 
@@ -19,6 +19,7 @@ const loading = element("#loading", HTMLDivElement);
 const errorPanel = element("#error", HTMLElement);
 const toolbar = element(".toolbar", HTMLDivElement);
 const pauseButton = element("#pause", HTMLButtonElement);
+const atlas = element("#atlas", HTMLElement);
 const announcement = element("#announcement", HTMLDivElement);
 
 element("#retry", HTMLButtonElement).addEventListener("click", () => {
@@ -31,6 +32,8 @@ function showError(message?: string) {
     errorPanel.hidden = false;
     canvas.inert = true;
     canvas.hidden = true;
+    if (atlas.matches(":popover-open")) atlas.hidePopover();
+    document.querySelector(".routes")?.remove();
     toolbar.hidden = true;
     toolbar.inert = true;
     if (message) element("#error-detail", HTMLParagraphElement).textContent = message;
@@ -53,39 +56,42 @@ async function start() {
     renderer.toneMappingExposure = 1.12;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 180);
+    scene.fog = new THREE.Fog(0x99aec8, 50, 192);
+    const camera = new THREE.PerspectiveCamera(36, 1, 0.5, 490);
     const lightPass = createLighting(renderer, camera);
-    const controls = new OrbitControls(camera, canvas);
+    const guide = camera.clone();
+    const controls = new OrbitControls(guide, canvas);
     // OrbitControls writes an inline "auto" when connecting to the canvas.
     canvas.style.removeProperty("cursor");
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.enablePan = false;
     controls.minPolarAngle = 0.38;
-    controls.maxPolarAngle = Math.PI * 0.48;
+    controls.maxPolarAngle = Math.PI * 0.635;
     controls.minDistance = 20;
     controls.maxDistance = 78;
     controls.rotateSpeed = 0.55;
     controls.zoomSpeed = 0.8;
-    controls.autoRotateSpeed = 0.3;
+    controls.autoRotateSpeed = 0.18;
 
-    scene.add(new THREE.HemisphereLight(0xdbedff, 0xf8c989, 1.68));
-    const sunlight = new THREE.DirectionalLight(0xffe4b5, 4.98);
-    sunlight.position.set(7, 21, -30);
+    scene.add(new THREE.HemisphereLight(0xddeaff, 0xe1c0ae, 1.37));
+    const sunlight = new THREE.DirectionalLight(0xffe9c8, 4.45);
+    const sunDirection = new THREE.Vector3(38, 49, -32);
+    sunlight.position.copy(sunDirection);
     sunlight.castShadow = true;
     sunlight.shadow.mapSize.set(2048, 2048);
-    Object.assign(sunlight.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, near: 1, far: 85 });
+    Object.assign(sunlight.shadow.camera, { left: -34, right: 34, top: 29, bottom: -29, near: 12, far: 122 });
     sunlight.shadow.camera.updateProjectionMatrix();
     sunlight.shadow.radius = 2.5;
-    sunlight.shadow.normalBias = 0.022;
+    sunlight.shadow.normalBias = 0.038;
     sunlight.shadow.bias = -0.0002;
-    scene.add(sunlight);
+    scene.add(sunlight, sunlight.target);
 
-    const fill = new THREE.DirectionalLight(0xffecd4, 1.66);
-    fill.position.set(-12, 7, 19);
+    const fill = new THREE.DirectionalLight(0xfff5e8, 1.81);
+    fill.position.set(-12, 9, 19);
     scene.add(fill);
 
-    // The context can be lost while the panorama is still loading.
+    // Context loss can occur while the surface maps are loading.
     let active = false;
     const observer = new ResizeObserver(resize);
     canvas.addEventListener("webglcontextlost", (event) => {
@@ -96,55 +102,71 @@ async function start() {
         showError("图形渲染已中断。请重新加载场景。若再次发生，可关闭其他占用显卡的页面后重试。");
     });
 
-    const atmosphere = await createAtmosphere(camera, sunlight);
+    const [atmosphere, world] = await Promise.all([createAtmosphere(camera, sunlight), createWorld()]);
     if (!errorPanel.hidden) return;
 
-    const world = createWorld();
-    const landmarks = createLandmarks();
-    scene.add(atmosphere.backdrop, atmosphere.mist, world.group, landmarks.group);
+    scene.add(atmosphere.backdrop, world.horizon, world.flock, atmosphere.mist, world.group);
 
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let paused = reducedMotion.matches;
     let orbit = !reducedMotion.matches;
-    let elapsed = 9;
+    let elapsed = 0;
     const requestFrame = createFrameLoop(render);
     let flight: ((delta: number) => void) | undefined;
+    let focus: Sight | undefined;
+    let detail: Sight["detail"];
+    const routes = createRoutes(camera, atlas, world.islands, (sight) => {
+        canvas.focus({ preventScroll: true });
+        goTo(sight);
+    });
 
     // OrbitControls applies the remaining rotation when damping is disabled.
     // Consume it without moving the camera away from the displayed view.
     function clearInertia() {
-        const position = camera.position.clone();
+        const position = guide.position.clone();
         controls.enableDamping = false;
         controls.update(0);
-        camera.position.copy(position);
+        guide.position.copy(position);
         controls.enableDamping = true;
         controls.update(0);
     }
 
     // Interpolate in orbit coordinates so the camera stays outside the island, even from the rear.
-    function goTo(target: THREE.Vector3, offset: THREE.Vector3, name: string) {
+    function goTo(sight: Sight) {
+        detail = focus === sight && !detail ? sight.detail : undefined;
+        const { name, offset, min } = detail ?? sight;
+        const target = sight.center.clone();
+        const deltaCenter = detail?.delta;
+        if (deltaCenter) target.add(deltaCenter);
+        focus = sight;
+        const previousMin = controls.minDistance;
         stopOrbit();
         clearInertia();
 
         const origin = controls.target.clone();
-        const start = new THREE.Spherical().setFromVector3(camera.position.clone().sub(origin));
+        const start = new THREE.Spherical().setFromVector3(guide.position.clone().sub(origin));
         const end = new THREE.Spherical().setFromVector3(offset);
         const turn = end.theta - start.theta;
         end.theta = start.theta + Math.atan2(Math.sin(turn), Math.cos(turn));
         const arc = new THREE.Spherical();
+        const distance = origin.distanceTo(target);
         let progress = 0;
         flight = (delta) => {
-            progress = reducedMotion.matches ? 1 : Math.min(progress + delta / 1.2, 1);
+            progress = reducedMotion.matches
+                ? 1
+                : Math.min(progress + delta / (1.09 + Math.min(1.39, 0.018 * distance)), 1);
             const t = THREE.MathUtils.smootherstep(progress, 0, 1);
             arc.set(
-                THREE.MathUtils.lerp(start.radius, end.radius, t),
-                THREE.MathUtils.lerp(start.phi, end.phi, t),
+                THREE.MathUtils.lerp(start.radius, end.radius, t) + Math.sin(t * Math.PI) * distance * 0.31,
+                THREE.MathUtils.lerp(start.phi, end.phi, t) - Math.sin(t * Math.PI) * Math.min(0.41, 0.016 * distance),
                 THREE.MathUtils.lerp(start.theta, end.theta, t)
             );
+            target.copy(sight.center);
+            if (deltaCenter) target.add(deltaCenter);
             controls.target.lerpVectors(origin, target, t);
             // Keep the orbit outside the island even when a gesture cancels a flight halfway.
-            controls.minDistance = 12 + controls.target.length();
-            camera.position.setFromSpherical(arc).add(controls.target);
+            controls.minDistance = THREE.MathUtils.lerp(previousMin, min, t);
+            guide.position.setFromSpherical(arc).add(controls.target);
             if (progress === 1) {
                 flight = undefined;
                 announcement.textContent = name;
@@ -153,72 +175,36 @@ async function start() {
         requestFrame();
     }
 
-    controls.addEventListener("start", () => {
+    function cancelFlight() {
+        if (!flight) return;
         flight = undefined;
-    });
-    const clock = () => {
-        goTo(new THREE.Vector3(0, 3.68, -2.3), new THREE.Vector3(-4.95, 3.6, 18.3), "钟楼");
-    };
-    const mill = () => {
-        goTo(new THREE.Vector3(5.8, 2.86, -1.9), new THREE.Vector3(9.6, 4.4, 16.6), "风车");
-    };
-    const falls = () => {
-        goTo(new THREE.Vector3(0, -1.8, 6.1), new THREE.Vector3(-8.3, 4.8, 17.6), "瀑布");
-    };
-    const spring = () => {
-        goTo(new THREE.Vector3(-8.3, -1.64, 3.2), new THREE.Vector3(-13.3, 5.2, 16.4), "瀑布");
-    };
-
-    // The castle and village geometry is batched by material, and the shaders
-    // displace the falling water. Project their visible features independently.
-    const features = [
-        { action: clock, point: new THREE.Vector3(0, 3.065, -1.65), radius: 1.04 },
-        { action: clock, point: new THREE.Vector3(0, 4.48, -3.31), radius: 1.24 },
-        { action: mill, point: new THREE.Vector3(7, 2.59, -0.98), radius: 1.44 },
-        { action: mill, point: new THREE.Vector3(7, 1.14, -1.41), radius: 0.68 },
-        { action: falls, point: new THREE.Vector3(0, -0.46, 8.83), radius: 1.14 },
-        { action: falls, point: new THREE.Vector3(0, -2.1, 9.15), radius: 1.18 },
-        { action: falls, point: new THREE.Vector3(0, -4.08, 9.44), radius: 1.35 },
-        { action: spring, point: new THREE.Vector3(-9.83, -0.38, 4.25), radius: 0.85 },
-        { action: spring, point: new THREE.Vector3(-10.05, -2, 4.52), radius: 1.03 },
-        { action: spring, point: new THREE.Vector3(-10.22, -3.61, 4.76), radius: 1.12 },
-    ];
-    const occluders: THREE.Object3D[] = [];
-    for (const group of [world.group, landmarks.group]) {
-        group.traverse((object) => {
-            if (
-                object instanceof THREE.Mesh &&
-                object.material instanceof THREE.MeshStandardMaterial &&
-                !object.material.transparent
-            )
-                occluders.push(object);
-        });
+        detail = undefined;
+        const target = controls.target;
+        focus = world.islands.reduce((best, next) =>
+            next.center.distanceToSquared(target) < best.center.distanceToSquared(target) ? next : best
+        );
+        requestFrame();
     }
+    controls.addEventListener("start", cancelFlight);
 
+    // Pick the visible geometry. Rocks, branches and the turning sails all participate in depth order.
+    const raycaster = new THREE.Raycaster();
     function landmarkAt(clientX: number, clientY: number) {
         const bounds = canvas.getBoundingClientRect();
-        const pointer = new THREE.Vector2(clientX - bounds.left, clientY - bounds.top);
-        const hits = [];
-        for (const feature of features) {
-            const { point, radius } = feature;
-            const local = point.clone().applyMatrix4(camera.matrixWorldInverse);
-            if (local.z >= 0) continue;
-            const projected = point.clone().project(camera);
-            const x = (projected.x + 1) * bounds.width * 0.5;
-            const y = (1 - projected.y) * bounds.height * 0.5;
-            const distance = pointer.distanceTo(new THREE.Vector2(x, y));
-            const projectedRadius = (radius * bounds.height * camera.projectionMatrix.elements[5]) / (-2 * local.z);
-            if (distance <= Math.max(22, projectedRadius)) hits.push({ feature, distance });
-        }
-
-        // Raycast only within a projected target. Nearer rock, trees
-        // and buildings must hide a target when viewed from the other side.
-        const raycaster = new THREE.Raycaster();
-        for (const { feature } of hits.sort((a, b) => a.distance - b.distance)) {
-            const direction = feature.point.clone().sub(camera.position);
-            raycaster.far = direction.length() - 0.16;
-            raycaster.set(camera.position, direction.normalize());
-            if (raycaster.intersectObjects(occluders, false).length === 0) return feature.action;
+        const pointer = new THREE.Vector2(
+            ((clientX - bounds.left) / bounds.width) * 2 - 1,
+            1 - ((clientY - bounds.top) / bounds.height) * 2
+        );
+        raycaster.setFromCamera(pointer, camera);
+        // Ignore camera-facing smoke and spray, whose quads extend beyond the visible wisps.
+        const hit = raycaster.intersectObject(world.group).find(({ object }) => {
+            if (!(object instanceof THREE.Mesh)) return false;
+            const { material } = object as THREE.Mesh;
+            return Array.isArray(material) || material.depthWrite;
+        });
+        for (let node = hit?.object.parent; node; node = node.parent) {
+            const sight = world.sights.find(({ object }) => object === node);
+            if (sight) return sight;
         }
         return undefined;
     }
@@ -229,7 +215,7 @@ async function start() {
     }
     let press: PointerEvent | undefined;
     canvas.addEventListener("pointerdown", (event) => {
-        press = event.isPrimary && event.button === 0 ? event : undefined;
+        press = event.isPrimary && event.button === 0 && !atlas.matches(":popover-open") ? event : undefined;
         if (!event.isPrimary) stopOrbit();
     });
     function cancelPress() {
@@ -248,7 +234,10 @@ async function start() {
         if (press?.pointerId !== event.pointerId) return;
         const tap = Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) < 6;
         cancelPress();
-        if (tap && active) landmarkAt(event.clientX, event.clientY)?.();
+        if (tap && active) {
+            const sight = landmarkAt(event.clientX, event.clientY);
+            if (sight) goTo(sight);
+        }
     });
     bindLandmarkHover(canvas, (x, y) => !flight && !!landmarkAt(x, y));
     canvas.addEventListener("pointercancel", cancelPress);
@@ -272,19 +261,33 @@ async function start() {
         flight = undefined;
         clearInertia();
         controls.minDistance = 20;
-        controls.target.set(0, 0.47, 0);
-        camera.position.set(8.4, 10.65, 36.1);
+        focus = undefined;
+        detail = undefined;
+        controls.target.set(1.73, 0.69, -0.49);
+        guide.position.set(14.1, 9.69, 37.62);
         camera.zoom = 1;
+        routes.update(undefined);
         controls.update(0);
     }
 
     function resize() {
         const { width, height } = canvas.getBoundingClientRect();
         camera.aspect = width / height;
-        // Keep the full island readable in portrait without stretching the scene.
-        const portraitFov = THREE.MathUtils.radToDeg(2 * Math.atan(0.345 / camera.aspect));
-        camera.fov = THREE.MathUtils.clamp(Math.max(36 + (1.2 - camera.aspect) * 30, portraitFov), 36, 82);
+        routes.resize(width, height);
+        const before = focus?.center.clone();
+        world.layout(camera.aspect);
+        if (before && focus && !flight) {
+            const shift = new THREE.Vector3().subVectors(focus.center, before);
+            controls.target.add(shift);
+            guide.position.add(shift);
+        }
+        const portrait = 1 - THREE.MathUtils.smoothstep(camera.aspect, 0.51, 1.29);
+        const halfWidth = THREE.MathUtils.lerp(0.51, 0.399, portrait);
+        camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(halfWidth / camera.aspect)), 36, 91);
         camera.updateProjectionMatrix();
+        guide.fov = camera.fov;
+        guide.aspect = camera.aspect;
+        guide.updateProjectionMatrix();
         const density = Math.min(devicePixelRatio, 2, Math.sqrt(3700000 / (width * height)));
         renderer.setDrawingBufferSize(width, height, density);
 
@@ -300,17 +303,23 @@ async function start() {
     }
 
     function zoom(factor: number) {
-        flight = undefined;
-        const offset = camera.position.clone().sub(controls.target);
+        cancelFlight();
+        const offset = guide.position.clone().sub(controls.target);
         offset.setLength(THREE.MathUtils.clamp(offset.length() * factor, controls.minDistance, controls.maxDistance));
-        camera.position.copy(controls.target).add(offset);
+        guide.position.copy(controls.target).add(offset);
         controls.update(0);
     }
 
     function draw() {
+        clearRidges(guide, camera, controls.target, world.islands);
+        sunlight.target.position.copy(controls.target);
+        sunlight.position.copy(sunDirection).add(controls.target);
+        // The encircling horizon moves more slowly than the inhabited islands.
+        world.horizon.position.copy(camera.position).multiplyScalar(0.56);
         atmosphere.clock.value = elapsed;
         if (lightPass) lightPass.render(scene);
         else renderer.render(scene, camera);
+        routes.update(flight ? undefined : focus);
     }
 
     function render(delta: number) {
@@ -321,7 +330,6 @@ async function start() {
         if (!paused) {
             elapsed += delta;
             world.update(elapsed);
-            landmarks.update(elapsed);
         }
         draw();
         if (flight || !paused) requestFrame();
@@ -340,13 +348,14 @@ async function start() {
         if (!active || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
 
         const key = event.key.toLowerCase();
-        if (key === "1" || key === "2" || key === "3") {
+        if (atlas.matches(":popover-open") && key !== "m") return;
+        const sight = world.shortcuts[Number(key) - 1];
+        if (sight) {
             event.preventDefault();
-            if (!event.repeat) {
-                if (key === "1") clock();
-                else if (key === "2") mill();
-                else falls();
-            }
+            if (!event.repeat) goTo(sight);
+        } else if (key === "m") {
+            event.preventDefault();
+            if (!event.repeat) atlas.togglePopover();
         } else if (event.code === "Space" || key === "p") {
             event.preventDefault();
             if (!event.repeat) setPaused(!paused);
@@ -358,16 +367,16 @@ async function start() {
             zoom(key === "-" ? 1.16 : 0.86);
         } else if (event.key.startsWith("Arrow")) {
             stopOrbit();
-            flight = undefined;
+            cancelFlight();
             event.preventDefault();
-            const offset = camera.position.clone().sub(controls.target);
+            const offset = guide.position.clone().sub(controls.target);
             const spherical = new THREE.Spherical().setFromVector3(offset);
             if (event.key === "ArrowLeft") spherical.theta -= 0.12;
             if (event.key === "ArrowRight") spherical.theta += 0.12;
             if (event.key === "ArrowUp") spherical.phi -= 0.12;
             if (event.key === "ArrowDown") spherical.phi += 0.12;
             spherical.phi = THREE.MathUtils.clamp(spherical.phi, controls.minPolarAngle, controls.maxPolarAngle);
-            camera.position.copy(controls.target).add(offset.setFromSpherical(spherical));
+            guide.position.copy(controls.target).add(offset.setFromSpherical(spherical));
             controls.update(0);
         }
     });
@@ -397,7 +406,9 @@ async function start() {
                 materials.add(material);
                 if (material instanceof THREE.MeshStandardMaterial) {
                     if (material.map) textures.add(material.map);
-                    if (material.aoMap) textures.add(material.aoMap);
+                    if (material.normalMap) textures.add(material.normalMap);
+                    if (material.bumpMap) textures.add(material.bumpMap);
+                    if (material.emissiveMap) textures.add(material.emissiveMap);
                 }
             }
         });
@@ -413,7 +424,6 @@ async function start() {
     resize();
     resetView();
     world.update(elapsed);
-    landmarks.update(elapsed);
     draw();
     observer.observe(canvas);
     active = true;

@@ -5,18 +5,18 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#d9eff8" />
-        <meta name="description" content="一座漂浮在云海中的小城，风车转动，瀑布落入天空。" />
+        <meta name="description" content="环游星空下的浮岛群，穿过发光的花林与倒流的瀑布，飞往星轨天文台和浮舟空港。" />
         <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
         <link rel="stylesheet" href="./src/styles.css" />
-        <title>云上城堡 · Playground</title>
+        <title>浮岛之境 · Playground</title>
     </head>
     <body data-work="castle">
-        <main class="experience" aria-label="云上城堡">
+        <main class="experience" aria-label="浮岛之境">
             <canvas
                 id="scene"
                 tabindex="0"
-                aria-label="云上城堡互动场景，钟楼 1，风车 2，瀑布 3"
-                aria-keyshortcuts="1 2 3 ArrowLeft ArrowRight ArrowUp ArrowDown Plus - = Space P R"
+                aria-label="浮岛之境互动场景，小屋 1，风车 2，瀑布 3，花树石拱 4，松林叠瀑 5，风车岛 6，群岛航图 M"
+                aria-keyshortcuts="1 2 3 4 5 6 M ArrowLeft ArrowRight ArrowUp ArrowDown Plus - = Space P R"
                 inert
             ></canvas>
             <header class="scene-header control-header">
@@ -29,7 +29,7 @@
                 >
                     <span class="icon" data-icon="back" aria-hidden="true"></span>
                 </a>
-                <h1 class="sr-only">云上城堡</h1>
+                <h1 class="sr-only">浮岛之境</h1>
             </header>
 
             <div class="loading-message" id="loading" role="status">云海正在苏醒</div>
@@ -51,11 +51,38 @@
                     <span class="icon" data-icon="pause" aria-hidden="true"></span>
                     <span class="icon" data-icon="play" aria-hidden="true"></span>
                 </button>
+                <button
+                    type="button"
+                    class="icon-button"
+                    id="compass"
+                    aria-label="群岛航图"
+                    title="群岛航图"
+                    popovertarget="atlas"
+                >
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" />
+                        <path d="M17.5 6.5 14 14l-7.5 3.5L10 10Z" stroke-linejoin="round" />
+                        <path d="m10 10 7.5-3.5L14 14Z" stroke="none" fill="currentColor" />
+                    </svg>
+                </button>
                 <button type="button" class="icon-button" id="reset" aria-label="复位视角" title="复位视角">
                     <span class="icon" data-icon="reset" aria-hidden="true"></span>
                 </button>
             </div>
 
+            <nav id="atlas" popover aria-labelledby="atlas-title">
+                <h2 id="atlas-title">群岛航图</h2>
+                <button
+                    type="button"
+                    class="icon-button"
+                    aria-label="关闭航图"
+                    popovertarget="atlas"
+                    popovertargetaction="hide"
+                >
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18" /></svg>
+                </button>
+                <div class="destinations"></div>
+            </nav>
             <div class="sr-only" id="announcement" role="status" aria-live="polite"></div>
             <noscript><p class="error-message">请启用 JavaScript 后查看互动场景。</p></noscript>
         </main>

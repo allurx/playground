@@ -29,12 +29,6 @@ export const threeNotices = [
     { name: "Geometric Tools (GteDistRaySegment.h)", path: new URL("./notices/geometric-tools.txt", import.meta.url) },
 ];
 
-// ExtrudeGeometry pulls in the copy of Earcut bundled with Three.js.
-export const earcutNotice = {
-    name: "Mapbox Earcut (https://github.com/mapbox/earcut/tree/v3.0.2)",
-    path: new URL("./notices/earcut.txt", import.meta.url),
-};
-
 // Split the pure core before capturing the renderer and addons for Web delivery.
 export const threeWeb = defineConfig({
     build: {

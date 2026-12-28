@@ -96,3 +96,156 @@ a {
         transition: none !important;
     }
 }
+.routes {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.routes button {
+    position: absolute;
+    top: 0;
+    left: 0;
+    pointer-events: auto;
+    border: none;
+    border-radius: 24px;
+    width: 108px;
+    height: 44px;
+    background: radial-gradient(ellipse closest-side, #132f4480, #17253846 70%, transparent);
+    color: white;
+    font-size: 14px;
+    letter-spacing: 0.03em;
+    font-weight: 650;
+    text-shadow:
+        0 1px 4px #0a182c,
+        0 0 12px #142d41;
+}
+.routes button::after {
+    content: "";
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    vertical-align: -1px;
+    margin-left: 6px;
+    clip-path: polygon(0 2%, 100% 50%, 0 98%, 22% 50%);
+    background: #ffe6a7;
+    rotate: var(--bearing);
+}
+.routes button:is(:hover, :focus-visible) {
+    color: #fff4bc;
+    background-color: #14304072;
+}
+@media (forced-colors: active) {
+    .routes button {
+        background: Canvas;
+        color: LinkText;
+        text-shadow: none;
+        border: 1px solid;
+    }
+}
+#compass:is(:hover, :focus-visible) .icon {
+    rotate: -24deg;
+}
+#atlas {
+    width: min(420px, calc(100vw - 24px));
+    max-height: calc(100dvh - 32px);
+    padding: 18px 14px 20px;
+    color: #fff7df;
+    border: 1px solid #fff2cf73;
+    border-radius: 26px;
+    background:
+        radial-gradient(circle at 50% 49%, transparent 31%, #f4d59a24 31.3%, transparent 31.8%),
+        radial-gradient(circle at 50% 49%, transparent 53%, #f4d59a20 53.3%, transparent 53.8%),
+        radial-gradient(ellipse at 28% 10%, #396c84dd, #14273ff2 72%);
+    backdrop-filter: blur(22px) saturate(1.4);
+    box-shadow:
+        0 18px 80px #0a1e4244,
+        inset 0 0 0 5px #17354d33;
+    scrollbar-width: thin;
+}
+#atlas::backdrop {
+    background: #081b2b29;
+}
+#atlas-title {
+    font-size: 16px;
+    font-weight: 650;
+    margin: 0 0 14px;
+    text-align: center;
+    letter-spacing: 0.17em;
+}
+#atlas .icon-button {
+    color: inherit;
+    position: absolute;
+    right: 7px;
+    top: 7px;
+}
+#atlas .icon-button:hover {
+    background: #c9ebff2e;
+}
+#atlas button:focus-visible {
+    outline-color: #ffd993;
+    outline-offset: 0;
+}
+.destinations {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+.destinations button {
+    display: grid;
+    padding: 7px 0;
+    gap: 4px;
+    justify-items: center;
+    font-size: clamp(12px, 3.7vw, 15px);
+    line-height: 1.4;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    color: inherit;
+    background: none;
+    text-shadow: 0 1px 3px #142031;
+}
+.destinations svg {
+    width: 28px;
+    fill: none;
+    stroke: #c7efff;
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 7px #84def973);
+}
+.destinations button[aria-current] {
+    color: #ffde96;
+    border-color: #ffde964c;
+    background: #ffd3751a;
+}
+.destinations [aria-current] svg {
+    stroke: currentColor;
+}
+.destinations button:is(:hover, :focus-visible) {
+    background: #c1e4ff25;
+}
+@media (height < 352px) {
+    .destinations button {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        font-size: 13px;
+    }
+    .destinations svg {
+        width: 21px;
+    }
+}
+@media (forced-colors: active) {
+    #atlas {
+        background: Canvas;
+        color: CanvasText;
+    }
+    .destinations button[aria-current] {
+        border-color: Highlight;
+    }
+    .destinations svg {
+        stroke: ButtonText;
+    }
+}

@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "license": "Apache-2.0",
-    "description": "云海中的蓝顶城堡、环湖村落与悬浮岛。",
+    "description": "浮岛之境，环游云海间的风车岛、花树石拱与松林叠瀑。",
     "scripts": {
         "dev": "npm --prefix ../.. run dev -- --open /sky-island/",
         "build": "vite build",

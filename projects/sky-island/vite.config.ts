@@ -4,9 +4,9 @@
  */
 
 import { defineConfig, mergeConfig } from "vite";
-import { earcutNotice, projectConfig, threeNotices, threeWeb } from "../../build/project-config.ts";
+import { projectConfig, threeNotices, threeWeb } from "../../build/project-config.ts";
 
-const delivery = projectConfig({ name: "sky-island", notices: [...threeNotices, earcutNotice] });
+const delivery = projectConfig({ name: "sky-island", notices: threeNotices });
 
 export default defineConfig((environment) => {
     const config = delivery(environment);

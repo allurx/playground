@@ -45,6 +45,95 @@ function noiseVolume() {
     return volume;
 }
 
+// Home's atlas stores light from the right, left and above in RGB, with
+// integrated opacity in alpha. Keep this data linear. In a full orbit the
+// projected direction of the sun, not the edge of the screen, sets the light.
+function cloudDeck(atlas: THREE.Texture, clock: THREE.Uniform<number>, sunlight: THREE.Vector3) {
+    const geometry = new THREE.InstancedBufferGeometry();
+    const quad = new THREE.PlaneGeometry();
+    geometry.setIndex(quad.index);
+    geometry.attributes = quad.attributes;
+    const layers: number[] = [];
+    const styles: number[] = [];
+    let seed = 86593;
+    const random = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+
+    // Centres stay in the world as the viewer flies past. Overlapping banks
+    // around the horizon become smaller and more widely spaced underfoot.
+    for (let row = 25; row >= 0; row--) {
+        const distance = 13 + row * 16;
+        const count = Math.ceil((2 * Math.PI * distance) / 26);
+        for (let i = 0; i < count; i++) {
+            const angle = (2 * Math.PI * (i + 0.65 * random() + 0.49 * (row % 2))) / count;
+            const reach = distance + random() * 12;
+            const swell = Math.sin(angle * 7 + 0.034 * reach) + 0.62 * Math.cos(angle * 11 - 0.018 * reach);
+            const width = (28 + 58 * random() ** 2) * (1 + 0.0021 * distance);
+            const top = -39 - random() * 33 + swell * 12;
+            const y = top - width * 0.23 + distance * 0.064;
+            layers.push(reach * Math.cos(angle), y, reach * Math.sin(angle), width);
+            styles.push(
+                Math.floor(random() * 4),
+                random() > 0.5 ? 1 : -1,
+                (random() - 0.5) * 0.29,
+                0.5 + random() * 0.27
+            );
+        }
+    }
+    geometry.setAttribute("centre", new THREE.InstancedBufferAttribute(new Float32Array(layers), 4));
+    geometry.setAttribute("style", new THREE.InstancedBufferAttribute(new Float32Array(styles), 4));
+    const material = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        uniforms: { atlas: new THREE.Uniform(atlas), clock, sunlight: new THREE.Uniform(sunlight) },
+        vertexShader: `
+            attribute vec4 centre,style;
+            uniform float clock;
+            uniform vec3 sunlight;
+            varying vec2 tex;
+            varying float direct,opacity,haze,reflectance;
+            void main(){
+                float id=style.x;
+                tex=.5*(vec2(mod(id,2.),floor(id/2.))+vec2(.5+position.x*style.y,uv.y));
+                vec3 origin=centre.xyz+vec3(14.*sin(clock*.022+centre.z*.017),1.8*cos(clock*.05+centre.x*.11),0.);
+                vec3 delta=origin-cameraPosition;
+                float depth=length(delta);
+                vec3 eye=(viewMatrix*vec4(origin,1.)).xyz;
+                float a=style.z;
+                vec2 p=position.xy*vec2(1.,style.w);
+                p.x+=.064*p.y*sin(clock*.17+centre.z);
+                vec2 corner=mat2(cos(a),sin(a),-sin(a),cos(a))*p;
+                eye.xy+=centre.w*corner;
+                gl_Position=projectionMatrix*vec4(eye,1.);
+
+                vec3 sun=mat3(viewMatrix)*sunlight;
+                direct=smoothstep(-.55,.55,style.y*sun.x);
+                haze=smoothstep(90.,495.,depth);
+                reflectance=dot(sunlight,normalize(delta))*.5+.5;
+                opacity=smoothstep(29.,91.,depth)*(1.-smoothstep(375.,486.,depth));
+                opacity*=1.-smoothstep(.72,1.62,centre.w/depth);
+            }`,
+        fragmentShader: `
+            uniform sampler2D atlas;
+            varying vec2 tex;
+            varying float direct,opacity,haze,reflectance;
+            void main(){
+                vec4 t=texture2D(atlas,tex);
+                if(t.a*opacity<.003)discard;
+                float lit=sqrt(mix(mix(t.g,t.r,direct),t.b,.24));
+                vec3 silver=mix(vec3(.19,.322,.59),vec3(1.13,1.16,1.22),lit);
+                silver+=vec3(.29,.057,-.124)*smoothstep(.49,.9,lit)*reflectance;
+                vec3 air=mix(vec3(.377,.617,.91),vec3(.925,.746,.664),reflectance);
+                gl_FragColor=vec4(mix(silver,air,haze*.77),t.a*opacity*.83);
+                #include <tonemapping_fragment>
+                #include <colorspace_fragment>
+            }`,
+    });
+    const clouds = new THREE.Mesh(geometry, material);
+    clouds.frustumCulled = false;
+    clouds.renderOrder = -480;
+    return clouds;
+}
+
 // Wisps drift between the observer and the lower crags. Using the same volume
 // as the distant cloud deck keeps their texture consistent as the camera turns.
 function cloudWisps(volume: THREE.Uniform<THREE.Data3DTexture>, clock: THREE.Uniform<number>) {
@@ -55,7 +144,12 @@ function cloudWisps(volume: THREE.Uniform<THREE.Data3DTexture>, clock: THREE.Uni
     const banks = [];
     for (let i = 0; i < 12; i++) {
         const angle = (i * Math.PI) / 6;
-        banks.push(11 * Math.cos(angle), -4.91 + Math.sin(i * 13.4) * 1.23, 9 * Math.sin(angle), i);
+        banks.push(10.7 * Math.cos(angle), -5.51 + Math.sin(i * 13.4) * 1.23, 9 * Math.sin(angle), i);
+    }
+    for (let i = 0; i < 46; i++) {
+        const a = 2.39996 * i,
+            r = 40 + 82 * (0.5 + 0.5 * Math.cos(13 * i));
+        banks.push(Math.cos(a) * r, -13.5 + 12 * Math.sin(14.1 * i), Math.sin(a) * r, 14 + i);
     }
     geometry.setAttribute("bank", new THREE.InstancedBufferAttribute(new Float32Array(banks), 4));
     const material = new THREE.ShaderMaterial({
@@ -72,7 +166,7 @@ function cloudWisps(volume: THREE.Uniform<THREE.Data3DTexture>, clock: THREE.Uni
                 seed=bank.w;
                 vec3 p = bank.xyz+vec3(2.7*sin(clock*.078+seed),.34*cos(clock*.132+seed),0.);
                 vec4 eye=modelViewMatrix*vec4(p,1.);
-                eye.xy+=position.xy*vec2(13.5,5.3);
+                eye.xy+=position.xy*vec2(13.5,5.3)*mix(1.,3.6,step(13.,seed));
                 gl_Position=projectionMatrix*eye;
             }
         `,
@@ -88,7 +182,7 @@ function cloudWisps(volume: THREE.Uniform<THREE.Data3DTexture>, clock: THREE.Uni
                           +.18*texture(volume,q*4.2).r+.11*texture(volume,q*9.3).r;
                 float falloff=1.-smoothstep(.13,1.,dot(local,local));
                 float opacity=smoothstep(.17,.91,mass)*falloff;
-                gl_FragColor=vec4(mix(vec3(.46,.617,.732),vec3(1.23,1.11,.81),mass),opacity*.414);
+                gl_FragColor=vec4(mix(vec3(.46,.617,.732),vec3(1.23,1.11,.81),mass),opacity*mix(.26,.58,step(13.,seed)));
                 #include <tonemapping_fragment>
                 #include <colorspace_fragment>
             }
@@ -100,21 +194,20 @@ function cloudWisps(volume: THREE.Uniform<THREE.Data3DTexture>, clock: THREE.Uni
 }
 
 /**
- * Sample the far cloud ocean at display resolution. A much closer field of
+ * Trace the moving cloud ocean in world space. A much closer field of
  * drifting vapour has its own depth and parallax as the camera circles the island.
  */
 export async function createAtmosphere(camera: THREE.PerspectiveCamera, sun: THREE.DirectionalLight) {
-    const panorama = await new THREE.TextureLoader().loadAsync(new URL("./stratus.webp", import.meta.url).href);
-    panorama.colorSpace = THREE.SRGBColorSpace;
-    panorama.minFilter = THREE.LinearFilter;
-    panorama.generateMipmaps = false;
+    const atlas = await new THREE.TextureLoader().loadAsync(
+        new URL("../../../shared/cumulus.webp", import.meta.url).href
+    );
     const noise = noiseVolume();
     const volume = new THREE.Uniform(noise);
     const clock = new THREE.Uniform(0);
-    const mist = cloudWisps(volume, clock);
+    const mist = new THREE.Group();
+    mist.add(cloudDeck(atlas, clock, sun.position.clone().normalize()), cloudWisps(volume, clock));
     const material = new THREE.ShaderMaterial({
         uniforms: {
-            panorama: new THREE.Uniform(panorama),
             volume,
             clock,
             lens: new THREE.Uniform(camera.projectionMatrixInverse),
@@ -133,7 +226,6 @@ export async function createAtmosphere(camera: THREE.PerspectiveCamera, sun: THR
         fragmentShader: `
             precision highp sampler3D;
             varying vec3 ray;
-            uniform sampler2D panorama;
             uniform sampler3D volume;
             uniform vec3 sunlight;
             uniform float clock;
@@ -152,84 +244,147 @@ export async function createAtmosphere(camera: THREE.PerspectiveCamera, sun: THR
                 return intensity*(exp(-dot(p,p)*422.)+halo);
             }
 
-            vec3 horizon(vec3 v) {
-                float azimuth=atan(v.x,-v.z);
-                float u=fract(.686+azimuth*.31830989+clock*.00034);
-                float elevation=asin(clamp(v.y,-1.,1.));
-                float y=elevation<-.55 ? .228*exp((elevation+.55)*4.56) : .8+elevation*1.04;
-                // Overlap the two ends of each half-turn without mirroring the light.
-                vec2 uv=vec2(u*.888,clamp(y,.002,.998));
-                vec3 distant=texture2D(panorama,uv).rgb;
-                if(u<.127) {
-                    vec3 end=texture2D(panorama,uv+vec2(.888,0.)).rgb;
-                    distant=mix(end,distant,smoothstep(0.,.126,u));
+            // A gas giant with counter-rotating cloud bands. Rings lie on a
+            // tilted plane, so their near arcs cross the disc and the far arcs disappear.
+            vec3 gasGiant(vec3 v, vec3 sky){
+                vec3 centre=normalize(vec3(-.59,.136,-1.));
+                float f=dot(centre,v);
+                if(f<.62 || v.y<-.315)return sky;
+                vec3 right=normalize(cross(centre,vec3(0.,1.,0.)));
+                vec3 up=cross(right,centre);
+                vec3 axis=normalize(up-.36*right-.23*centre);
+                vec3 sun=normalize(.85*right+.42*up+.09*centre);
+                const float radius=.306;
+                float r=length(v*f-centre)/radius;
+                float rim=abs(r-1.);
+                vec3 amber=vec3(1.55,.691,.26);
+                vec3 halo=mix(vec3(.42,.196,.75),amber,smoothstep(-.09,.11,dot(v,right)));
+                vec3 light=sky+halo*(.24*exp(-14.*rim)+1.53*exp(-128.*rim));
+                float depth=2.;
+                if(r<1.005){
+                    depth=f-radius*sqrt(max(0.,1.-r*r));
+                    vec3 n=normalize(v*depth-centre);
+                    float lat=dot(n,axis);
+                    float lon=dot(n,right);
+                    float drift=clock*.00159;
+                    vec3 p=vec3(lon+drift,lat,dot(n,up));
+                    vec2 eye=(p.xy-vec2(.34,-.29))*vec2(1.,1.8);
+                    float spin=3.75*exp(-dot(eye,eye)*32.);
+                    p.xy+=(mat2(cos(spin),sin(spin),-sin(spin),cos(spin))*eye-eye)*vec2(1.,.56);
+                    float vapor=texture(volume,p*vec3(.13,.23,.087)).r;
+                    float curl=texture(volume,p*.66+vapor*.048).r;
+                    float detail=texture(volume,p*2.9+curl*.074).r;
+                    float latitude=p.y+.044*(vapor-.5)+.019*(curl-.5)+.0047*detail;
+                    vec3 q=vec3(latitude,.088,.226);
+                    float zone=.44*texture(volume,q*.24).r+.31*texture(volume,q*.84).r
+                              +.17*texture(volume,q*2.37).r+.08*texture(volume,q*7.3).r;
+                    float bands=smoothstep(.23,.79,zone+.117*sin(27.*latitude)+.05*curl);
+                    vec3 jasper=mix(vec3(.086,.012,.078),vec3(.94,.166,.056),bands);
+                    jasper=mix(jasper,vec3(1.29,.816,.39),smoothstep(.61,.95,bands)*(.78+.32*detail));
+                    float incident=dot(n,sun);
+                    float direct=pow(max(0.,incident*.89+.11),.68);
+                    float reflection=smoothstep(-.49,.31,incident);
+                    vec3 body=mix(vec3(.036,.027,.109),vec3(.237,.047,.105),reflection);
+                    body+=jasper*(.184+direct*1.02)*(.74+detail*.36);
+                    float edge=1.-max(0.,dot(-v,n));
+                    body+=halo*(pow(edge,2.)*.76+1.63*exp(-116.*rim));
+                    light=mix(body,light,smoothstep(.996,1.004,r));
                 }
-                vec3 blue=mix(vec3(.015,.152,.328),vec3(.064,.477,.751),1.-smoothstep(.25,.98,v.y));
-                vec3 low=mix(vec3(.16,.32,.42),vec3(.99,.74,.46),.5+.5*v.x);
-                distant=mix(distant,blue,smoothstep(.89,1.26,y));
-                distant=mix(low,distant,smoothstep(-1.48,-.87,elevation));
-
-                float high=smoothstep(-.189,.068,elevation);
-                distant=mix(distant,distant*vec3(.26,.43,.67),high);
-                float curve=elevation+.042-.092*sin(azimuth*3.+1.1);
-                vec2 sky=vec2(azimuth,elevation);
-                float glints=stardust(sky,148.,.00026)+.66*stardust(sky,317.,.00013);
-                distant+=vec3(1.2,.92,.59)*high*(.54+1.6*exp(-curve*curve*176.))*glints;
-
-                vec3 moon=normalize(vec3(-.484,-.041,-1.));
-                vec3 local=(v-moon)/.039;
-                float r=length(local);
-                float glow=.26*exp(-r*r*.52)+.12*exp(-r*r*.054);
-                if(r<1.05){
-                    vec3 normal=local-moon*sqrt(max(0.,1.-r*r));
-                    float rock=texture(volume,normal*.1).r*.58+texture(volume,normal*.43).g*.26;
-                    float lit=smoothstep(-.045,.29,dot(normal,vec3(.46,-.32,-.86)));
-                    float disc=1.-smoothstep(.987,1.013,r);
-                    distant*=1.-.17*disc;
-                    glow+=disc*lit*(.56+rock+.8*pow(r,6.));
-                }
-                distant+=vec3(1.,.74,.43)*glow;
-                return distant;
-            }
-
-            float density(vec3 p) {
-                vec3 q=p+vec3(clock*.093,0.,clock*.019);
-                float depth=p.y+6.1+.006*dot(p.xz,p.xz);
-                float coverage=texture(volume,q*.016).r;
-                float shape=texture(volume,q*.085).g;
-                float detail=texture(volume,q.yzx*.184).g+.4*texture(volume,q*.38).r;
-                float billow=coverage*1.16+shape*.64+detail*.37;
-                return smoothstep(.78,1.39,billow-abs(depth)*.13);
-            }
-
-            void main(){
-                vec3 v=normalize(ray);
-                vec3 farColor=horizon(v);
-                vec3 eye=cameraPosition*.078;
-                vec3 light=vec3(0.);
-                float pass=1.;
-                if(v.y<-.19){
-                    float start=(eye.y+2.)/-v.y;
-                    float stepSize=.39/max(.37,-v.y);
-                    for(int i=0;i<23;i++) {
-                        float distanceAlong=start+(float(i)+.5)*stepSize;
-                        if(distanceAlong>31.)break;
-                        vec3 p=eye+distanceAlong*v;
-                        float mass=density(p)*(1.-smoothstep(24.,31.,distanceAlong));
-                        if(mass<.01)continue;
-                        float occlusion=density(p+sunlight*1.34)+.62*density(p+sunlight*3.3);
-                        float sun=exp(-2.*occlusion);
-                        vec3 radiance=mix(vec3(.143,.241,.345),vec3(.71,.718,.72),smoothstep(-11.,-3.,p.y));
-                        radiance+=vec3(1.24,.926,.52)*sun;
-                        float alpha=1.-exp(-mass*stepSize*.76);
-                        light+=pass*alpha*radiance;
-                        pass*=1.-alpha;
-                        if(pass<.015)break;
+                float tilt=dot(v,axis);
+                if(tilt<-.0001){
+                    float t=dot(centre,axis)/tilt;
+                    if(t<depth){
+                        vec3 hit=(v*t-centre)/radius;
+                        float d=length(hit);
+                        float sheen=smoothstep(.94,1.11,length(hit-sun*min(0.,dot(hit,sun))));
+                        float lane=smoothstep(1.13,1.28,d)*(1.-smoothstep(1.41,1.46,d));
+                        lane+=.72*smoothstep(1.49,1.5,d)*(1.-smoothstep(1.52,1.59,d));
+                        lane+=.4*smoothstep(1.6,1.62,d)*(1.-smoothstep(1.65,1.81,d));
+                        float dust=.55+.12*sin(177.*d)+.077*sin(391.*d)+.2*texture(volume,hit).r;
+                        vec3 rings=mix(vec3(.144,.08,.213),vec3(1.47,.92,.58),sheen);
+                        light=mix(light,rings,lane*dust);
                     }
                 }
-                float weight=.32*(1.-smoothstep(-.55,-.19,v.y))+.14*(1.-smoothstep(-.72,-.48,v.y));
-                vec3 color=mix(farColor,farColor*pass+light,weight);
-                color+=vec3(.79,.55,.21)*pow(max(0.,dot(v,sunlight)),19.);
+                float haze=smoothstep(-.203,-.012,v.y);
+                return mix(sky,light, .946*haze);
+            }
+
+            vec3 horizon(vec3 v) {
+                float altitude=smoothstep(-.166,.439,v.y);
+                float facing=max(0.,dot(v,normalize(vec3(.49,.15,-.845))));
+                vec3 sky=mix(vec3(.92,.743,.625),vec3(.049,.245,.57),smoothstep(-.19,.06,v.y));
+                sky=mix(sky,vec3(.007,.031,.136),smoothstep(.035,.711,v.y));
+                sky+=vec3(.322,.176,.047)*pow(facing,22.);
+                sky+=vec3(1.9,.89,.41)*pow(facing,191.);
+                vec2 plane=vec2(atan(v.x,-v.z),asin(clamp(v.y,-1.,1.)));
+                float stars=stardust(plane,231.,.000034)+.47*stardust(plane,569.,.000053);
+                sky+=vec3(.81,1.,1.23)*stars*altitude;
+                sky=gasGiant(v,sky);
+
+                // Strands of high-altitude cirrus drift between the gas giant and the crags.
+                vec3 p=v*vec3(.134,.96,.183)+vec3(clock*.00081,.067,.142);
+                float mass=.54*texture(volume,p).r+.294*texture(volume,p*3.093).r+.16*texture(volume,p*11.37).r;
+                float veil=smoothstep(.463,.902,mass)*(.349+.4*pow(facing,4.));
+                return mix(sky,vec3(.89,.91,1.03),veil*(1.-smoothstep(.026,.483,v.y)));
+            }
+
+            // In world units the cloud tops are below the lowest landing. Draw
+            // their silhouette from the same density field as the interior.
+            float body(vec3 q) {
+                float bank=texture(volume,q*.00061).r;
+                float roll=texture(volume,q*.00217).r;
+                float lobes=texture(volume,q*.0058).g;
+                float deck=(q.y+67.)*.022;
+                return 1.12*bank+.34*roll+.62*lobes-.813-max(deck,-.36*deck);
+            }
+            float density(vec3 q) {
+                float broad=body(q);
+                if(broad<-.17)return 0.;
+                vec2 billows=texture(volume,q*.0142).rg;
+                float scallop=texture(volume,q*.0361).g;
+                float fringe=texture(volume,q*.079).r;
+                return smoothstep(-.074,.386,broad+.187*billows.g+.207*billows.r+.126*scallop+.067*fringe-.285);
+            }
+            void main(){
+                vec3 v=normalize(ray);
+                vec3 sky=horizon(v);
+                vec3 color=sky;
+                if(v.y<-.018){
+                    vec3 eye=cameraPosition+vec3(clock*.67,0.,clock*.24);
+                    float downward=max(.026,-v.y);
+                    float start=max(0.,(eye.y+8.)/downward);
+                    float finish=min(425.,(eye.y+83.)/downward);
+                    float stepSize=min(10.,max(.85,(finish-start)/28.));
+                    float jitter=.47+.06*fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+                    float trans=1.;
+                    float sunward=pow(max(0.,dot(sunlight,v)),4.);
+                    vec3 radiance=vec3(0.);
+                    for(int i=0;i<29;i++){
+                        float d=start+(float(i)+jitter)*stepSize;
+                        if(d>finish)break;
+                        vec3 q=eye+v*d;
+                        float mass=density(q);
+                        if(mass<.001)continue;
+                        // Three cone samples approximate the sunlight scattered in the column overhead.
+                        float occlusion=max(0.,body(q+sunlight*3.))*.78
+                                       +max(0.,body(q+sunlight*7.1))*.97
+                                       +max(0.,body(q+sunlight*13.))*.84;
+                        float sun=exp(-occlusion*5.16);
+                        float top=smoothstep(-57.,-16.,q.y);
+                        vec3 ambient=mix(vec3(.026,.061,.143),vec3(.16,.287,.49),top);
+                        vec3 warm=mix(vec3(.38,.376,.45),vec3(1.17,1.04,.91),top);
+                        vec3 local=ambient+warm*sun*(.86+sunward*.45);
+                        local+=vec3(.14,.117,.094)*pow(1.-mass,4.);
+                        float air=1.-exp(-d*.00194);
+                        local=mix(local,mix(vec3(.15,.217,.372),vec3(.664,.669,.744),top),air);
+                        float alpha=1.-exp(-mass*stepSize*.174);
+                        radiance+=trans*alpha*local;
+                        trans*=1.-alpha;
+                        if(trans<.016)break;
+                    }
+                    vec3 abyss=mix(vec3(.29,.418,.647),vec3(.024,.108,.256),smoothstep(.16,.73,downward));
+                    color=mix(sky,radiance+trans*abyss,smoothstep(.039,.216,downward));
+                }
                 gl_FragColor=vec4(color,1.);
                 #include <tonemapping_fragment>
                 #include <colorspace_fragment>
@@ -241,7 +396,7 @@ export async function createAtmosphere(camera: THREE.PerspectiveCamera, sun: THR
     backdrop.renderOrder = 1;
     function dispose() {
         noise.dispose();
-        panorama.dispose();
+        atlas.dispose();
     }
     return { backdrop, mist, clock, dispose };
 }
